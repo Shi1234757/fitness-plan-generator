@@ -196,6 +196,21 @@ class Database:
             )
         """)
 
+        # 饮食打卡记录表
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS diet_log (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id     INTEGER NOT NULL,
+                diet_plan_id INTEGER,
+                date_str    TEXT    NOT NULL,
+                meal_key    TEXT    NOT NULL,
+                completed   INTEGER DEFAULT 0,
+                created_at  TEXT    NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id),
+                UNIQUE(user_id, date_str, meal_key)
+            )
+        """)
+
         self.conn.commit()
 
     def _migrate_add_column(self, table: str, column: str, col_def: str):
@@ -1045,14 +1060,21 @@ class Database:
         return streak
 
     def get_checkin_dates_range(self, user_id: int, start_date: str,
-                                 end_date: str) -> set:
-        """获取指定日期范围内已打卡的日期集合"""
+                                 end_date: str, plan_id: int = None) -> set:
+        """获取指定日期范围内已打卡的日期集合。plan_id 可选，用于隔离不同周期的打卡"""
         cursor = self.conn.cursor()
-        cursor.execute(
-            """SELECT completed_at FROM workout_log
-               WHERE user_id = ? AND completed_at >= ? AND completed_at <= ?""",
-            (user_id, start_date, end_date)
-        )
+        if plan_id is not None:
+            cursor.execute(
+                """SELECT completed_at FROM workout_log
+                   WHERE user_id = ? AND plan_id = ? AND completed_at >= ? AND completed_at <= ?""",
+                (user_id, plan_id, start_date, end_date)
+            )
+        else:
+            cursor.execute(
+                """SELECT completed_at FROM workout_log
+                   WHERE user_id = ? AND completed_at >= ? AND completed_at <= ?""",
+                (user_id, start_date, end_date)
+            )
         return {r[0] for r in cursor.fetchall()}
 
     def get_all_time_checkin_count(self, user_id: int) -> int:
@@ -1190,6 +1212,125 @@ class Database:
             "total_duration_minutes": total_duration,
             "streak_days": streak,
             "top_exercises": top_exercises,
+        }
+
+    # ============================================================
+    # 饮食打卡记录
+    # ============================================================
+
+    def toggle_diet_checkin(self, user_id: int, date_str: str,
+                            meal_key: str, diet_plan_id: int = None) -> tuple:
+        """切换某餐打卡状态：已打卡→取消，未打卡→打卡。
+        返回 (success, message, is_checked_in)"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT id, completed FROM diet_log
+               WHERE user_id = ? AND date_str = ? AND meal_key = ?""",
+            (user_id, date_str, meal_key)
+        )
+        existing = cursor.fetchone()
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        if existing and existing["completed"] == 1:
+            # 取消打卡
+            cursor.execute(
+                "UPDATE diet_log SET completed = 0, created_at = ? WHERE id = ?",
+                (now, existing["id"])
+            )
+            self.conn.commit()
+            return True, "已取消打卡", False
+        elif existing:
+            # 重新打卡
+            cursor.execute(
+                "UPDATE diet_log SET completed = 1, created_at = ? WHERE id = ?",
+                (now, existing["id"])
+            )
+            self.conn.commit()
+            return True, "打卡成功", True
+        else:
+            # 新建打卡
+            try:
+                cursor.execute(
+                    """INSERT INTO diet_log (user_id, diet_plan_id, date_str, meal_key, completed, created_at)
+                       VALUES (?, ?, ?, ?, 1, ?)""",
+                    (user_id, diet_plan_id, date_str, meal_key, now)
+                )
+                self.conn.commit()
+                return True, "打卡成功", True
+            except Exception as e:
+                return False, f"打卡失败: {e}", False
+
+    def get_diet_checkins(self, user_id: int, date_str: str) -> dict:
+        """获取某天所有餐的打卡状态，返回 {meal_key: completed_bool}"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT meal_key, completed FROM diet_log
+               WHERE user_id = ? AND date_str = ?""",
+            (user_id, date_str)
+        )
+        result = {}
+        for row in cursor.fetchall():
+            result[row["meal_key"]] = bool(row["completed"])
+        return result
+
+    def get_diet_checkins_range(self, user_id: int, start_date: str,
+                                 end_date: str) -> dict:
+        """获取日期范围内每天的打卡状态。
+        返回 {date_str: {meal_key: completed_bool}}"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT date_str, meal_key, completed FROM diet_log
+               WHERE user_id = ? AND date_str >= ? AND date_str <= ?""",
+            (user_id, start_date, end_date)
+        )
+        result = {}
+        for row in cursor.fetchall():
+            d = row["date_str"]
+            if d not in result:
+                result[d] = {}
+            result[d][row["meal_key"]] = bool(row["completed"])
+        return result
+
+    def get_weekly_diet_stats(self, user_id: int, monday_str: str,
+                               sunday_str: str) -> dict:
+        """获取本周饮食统计数据。
+        返回 {total_days_checked: int, completed_days: int, completion_pct: float,
+               daily_summary: {date_str: {completed_meals: int, total_meals: int, all_done: bool}}}"""
+        checkins = self.get_diet_checkins_range(user_id, monday_str, sunday_str)
+
+        from datetime import date, timedelta
+        start = date.fromisoformat(monday_str)
+        end = date.fromisoformat(sunday_str)
+
+        total_days = 0
+        completed_days = 0
+        daily_summary = {}
+
+        current = start
+        while current <= end:
+            ds = current.isoformat()
+            day_checkins = checkins.get(ds, {})
+            # 只计算早餐、午餐、晚餐
+            main_meals = {"breakfast", "lunch", "dinner"}
+            completed_meals = sum(1 for m in main_meals if day_checkins.get(m, False))
+            all_done = completed_meals == 3
+            total_days += 1
+            if all_done:
+                completed_days += 1
+            daily_summary[ds] = {
+                "completed_meals": completed_meals,
+                "total_meals": 3,
+                "all_done": all_done,
+            }
+            current += timedelta(days=1)
+
+        completion_pct = round(completed_days / total_days * 100, 1) if total_days > 0 else 0
+
+        return {
+            "total_days": total_days,
+            "completed_days": completed_days,
+            "completion_pct": completion_pct,
+            "daily_summary": daily_summary,
         }
 
     # ============================================================

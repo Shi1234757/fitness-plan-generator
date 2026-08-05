@@ -34,6 +34,9 @@ class PlanView:
         self._diet_view = None  # 饮食页面引用，用于联动生成
         self._exercise_video_map = {}  # 动作名 -> 视频链接
         self._checked_dates = set()  # 当前周已打卡的日期集合
+        self._cycle_complete_shown = False  # 防止重复弹窗
+        self._pending_new_cycle = False   # 身体信息更新后触发新周期
+        self._main_view = None            # MainView 引用，用于页面导航
 
         self.frame = tk.Frame(parent, bg=Colors.BG_MAIN)
         self._build_ui()
@@ -41,6 +44,10 @@ class PlanView:
     def set_diet_view(self, diet_view):
         """设置饮食页面引用，实现联动生成"""
         self._diet_view = diet_view
+
+    def set_main_view(self, main_view):
+        """设置 MainView 引用，用于页面导航"""
+        self._main_view = main_view
 
     def _build_ui(self):
         """构建UI"""
@@ -125,6 +132,9 @@ class PlanView:
             self.status_label.config(text="计划已生成，正在联动生成饮食推荐...", fg=Colors.GOLD_PRIMARY)
             self.frame.update_idletasks()
             try:
+                # 重置饮食的周一为本周一，与训练计划同步
+                self._diet_view.current_week_monday = None
+                self._diet_view._week_complete_shown = False
                 diet_ok = self._diet_view._do_generate_diet()
                 if diet_ok:
                     self.status_label.config(text="计划 & 饮食均已生成并保存", fg=Colors.SUCCESS)
@@ -247,7 +257,7 @@ class PlanView:
             return
         dates = self._get_calendar_dates()
         self._checked_dates = self.auth.db.get_checkin_dates_range(
-            user_id, dates[0], dates[-1]
+            user_id, dates[0], dates[-1], self.current_plan_id
         )
 
     def _toggle_checkin(self, day_index: int, date_str: str):
@@ -314,6 +324,73 @@ class PlanView:
             f"累计打卡：{total} 次"
         )
         messagebox.showinfo("打卡成功！", full_msg)
+        # 弹窗关闭后，检查 28 天周期是否完成
+        self.frame.after(200, self._check_cycle_completion)
+
+    def _check_cycle_completion(self):
+        """检测 28 天训练周期是否全部完成"""
+        if self._cycle_complete_shown:
+            return
+        user_id = self.auth.get_current_user_id()
+        if not user_id or not self.current_plan:
+            return
+
+        dates = self._get_calendar_dates()
+        checked = self.auth.db.get_checkin_dates_range(user_id, dates[0], dates[-1], self.current_plan_id)
+        # 重新加载确保数据最新
+        self._checked_dates = checked
+
+        all_complete = len(checked) >= 28
+        if all_complete:
+            self._cycle_complete_shown = True
+            self.frame.after(200, self._on_cycle_complete)
+
+    def _on_cycle_complete(self):
+        """28 天训练周期完成弹窗"""
+        user_id = self.auth.get_current_user_id()
+        streak = self.auth.db.get_checkin_streak(user_id) if user_id else 0
+        total = self.auth.db.get_all_time_checkin_count(user_id) if user_id else 0
+
+        go_new = messagebox.askyesno(
+            "四周训练周期完成！",
+            f"🎉 恭喜！四周 28 天训练计划全部完成！\n\n"
+            f"连续打卡：{streak} 天 | 累计打卡：{total} 次\n\n"
+            "是否开始新的训练周期？"
+        )
+        if go_new:
+            update_body = messagebox.askyesno(
+                "确认身体信息",
+                "将基于当前身体信息生成新的训练计划与饮食推荐。\n\n"
+                "点击「是」直接生成新周期计划\n"
+                "点击「否」先去修改身体信息"
+            )
+            if update_body:
+                self._start_new_cycle()
+            else:
+                self._pending_new_cycle = True
+                if self._main_view:
+                    self._main_view._switch_page("body")
+        else:
+            self._cycle_complete_shown = False
+
+    def _start_new_cycle(self):
+        """推进到新训练周期，重新生成训练计划 + 饮食计划"""
+        self._pending_new_cycle = False
+        self._cycle_complete_shown = False
+        self._checked_dates = set()
+
+        # 重新生成训练计划
+        self._do_generate_plan()
+
+        # 如果饮食页面存在，也联动生成新饮食计划
+        if self._diet_view:
+            self._diet_view._pending_new_week = True
+            # 重置饮食周一到本期训练周一
+            from datetime import date, timedelta
+            today = date.today()
+            self._diet_view.current_week_monday = today - timedelta(days=today.weekday())
+            self._diet_view.selected_day_index = 0
+            self.frame.after(500, self._diet_view._start_new_week)
 
     # ============================================================
     # 计划渲染

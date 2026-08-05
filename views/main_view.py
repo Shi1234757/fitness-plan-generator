@@ -215,8 +215,10 @@ class MainView:
             )
         elif key == "plan":
             page = PlanView(inner, self.auth)
+            page.set_main_view(self)
         elif key == "diet":
             page = DietView(inner, self.auth)
+            page.set_main_view(self)
         elif key == "exercise":
             page = ExerciseView(inner, self.auth)
         elif key == "history":
@@ -279,8 +281,22 @@ class MainView:
         self.on_logout()
 
     def _on_body_info_saved(self):
-        """身体信息保存成功后，刷新当前用户信息以同步后续页面"""
+        """身体信息保存成功后，刷新当前用户信息 + 检查是否有待触发的新周期/新周"""
         self.user = self.auth.current_user
+
+        # 如果训练计划页有待触发的新周期（从 28 天全完成弹窗来的）
+        if "plan" in self.pages and getattr(self.pages["plan"], "_pending_new_cycle", False):
+            self.pages["plan"]._pending_new_cycle = False
+            self.frame.after(300, self.pages["plan"]._start_new_cycle)
+            self._switch_page("plan")
+            return
+
+        # 如果饮食计划页有待触发的新周（从 7 天全完成弹窗来的）
+        if "diet" in self.pages and getattr(self.pages["diet"], "_pending_new_week", False):
+            self.pages["diet"]._pending_new_week = False
+            self.frame.after(300, self.pages["diet"]._start_new_week)
+            self._switch_page("diet")
+            return
 
     # ============================================================
     # 页面控制

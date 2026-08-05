@@ -1243,22 +1243,27 @@ class DietGenerator:
         return new_combo
 
     def generate_diet_plan(self, body: Dict) -> Dict:
-        """生成饮食计划，返回 DietView._render_diet 期望的格式"""
+        """生成饮食计划，返回包含 7 天周计划 + daily_meals 兼容格式"""
         target_calories = body.get("target_daily_calories") or body.get("tdee") or 2000
         intensity = body.get("intensity_level", self._intensity_level)
         goal = body.get("goal", self._current_goal)
         dietary_prefs = body.get("dietary_prefs", {})
+        gender = body.get("gender", "男")
 
         self._current_goal = goal
         self._intensity_level = intensity
         self.set_dietary_prefs(dietary_prefs)
 
-        # 调用现有方法生成一日三餐
-        daily = self.generate_daily_diet(target_calories, intensity)
-        meals_raw = daily.get("meals", {})
-        macros = daily.get("macros", {})
+        # 生成 7 天周计划
+        weekly = self.generate_weekly_diet(target_calories, gender, goal, 7, intensity)
+        daily_diets_raw = weekly.get("daily_diets", [])
 
-        # 解析宏量数值
+        # 用一天的宏量数据构建 overview
+        first_day = daily_diets_raw[0] if daily_diets_raw else {}
+        first_day_meals = first_day.get("meals", {})
+        day_total_cal = first_day.get("day_total", target_calories)
+
+        macros = self._calculate_macros(day_total_cal, goal)
         protein_g = self._parse_grams(macros.get("protein", "0g"))
         carbs_g = self._parse_grams(macros.get("carbs", "0g"))
         fat_g = self._parse_grams(macros.get("fat", "0g"))
@@ -1275,10 +1280,8 @@ class DietGenerator:
         else:
             protein_pct = carbs_pct = fat_pct = 33
 
-        # 转换餐食格式
-        daily_meals = {}
-        for meal_key in ["breakfast", "lunch", "dinner"]:
-            meal = meals_raw.get(meal_key, {})
+        def _convert_meal(meal: Dict, meal_protein: int) -> Dict:
+            """将引擎内部格式转为 View 期望格式"""
             foods = []
             for item in meal.get("items", []):
                 foods.append({
@@ -1288,40 +1291,65 @@ class DietGenerator:
                     "note": "",
                     "protein": "",
                 })
-            daily_meals[meal_key] = {
+            return {
                 "calories": meal.get("total_calories", 0),
-                "protein": round(protein_g / 3),
+                "protein": meal_protein,
                 "foods": foods,
             }
 
-        # 加餐
-        actual_total = daily.get("actual_calories", target_calories)
-        snack_cal = max(0, target_calories - actual_total)
-        if goal == "增肌":
-            snack_foods = [
-                {"name": "蛋白粉", "amount": "1勺(30g)", "calories": "120",
-                 "note": "训练后饮用", "protein": "24g"},
-                {"name": "坚果", "amount": "一把(30g)", "calories": "170",
-                 "note": "健康脂肪来源", "protein": "5g"},
-            ]
-        else:
-            snack_foods = [
-                {"name": "苹果", "amount": "1个", "calories": "80",
-                 "note": "两餐之间", "protein": ""},
-                {"name": "无糖酸奶", "amount": "100ml", "calories": "60",
-                 "note": "下午加餐", "protein": ""},
-            ]
+        def _make_snacks(goal: str) -> Dict:
+            """生成加餐内容"""
+            if goal == "增肌":
+                return {
+                    "calories": 290,
+                    "protein": 29,
+                    "foods": [
+                        {"name": "蛋白粉", "amount": "1勺(30g)", "calories": "120",
+                         "note": "训练后饮用", "protein": "24g"},
+                        {"name": "坚果", "amount": "一把(30g)", "calories": "170",
+                         "note": "健康脂肪来源", "protein": "5g"},
+                    ],
+                }
+            else:
+                return {
+                    "calories": 140,
+                    "protein": 0,
+                    "foods": [
+                        {"name": "苹果", "amount": "1个", "calories": "80",
+                         "note": "两餐之间", "protein": ""},
+                        {"name": "无糖酸奶", "amount": "100ml", "calories": "60",
+                         "note": "下午加餐", "protein": ""},
+                    ],
+                }
 
-        daily_meals["snacks"] = {
-            "calories": snack_cal if snack_cal > 0 else 0,
-            "protein": 0,
-            "foods": snack_foods,
-        }
+        # 转换 7 天为 Weekly Diets 数组
+        weekly_diets = []
+        for idx, day_data in enumerate(daily_diets_raw):
+            day_meals = day_data.get("meals", {})
+            day_cal = day_data.get("day_total", target_calories)
+            day_macros = self._calculate_macros(day_cal, goal)
+            day_protein = self._parse_grams(day_macros.get("protein", "0g"))
+            per_meal_protein = round(day_protein / 3)
+
+            converted_meals = {}
+            for mk in ["breakfast", "lunch", "dinner"]:
+                converted_meals[mk] = _convert_meal(day_meals.get(mk, {}), per_meal_protein)
+            converted_meals["snacks"] = _make_snacks(goal)
+
+            weekly_diets.append({
+                "day": day_data.get("day", ""),
+                "day_index": idx,
+                "day_total": day_cal,
+                "meals": converted_meals,
+            })
+
+        # 向后兼容：daily_meals 取第一天的
+        daily_meals = dict(weekly_diets[0]["meals"]) if weekly_diets else {}
 
         return {
             "overview": {
                 "target_calories": target_calories,
-                "actual_calories": actual_total,
+                "actual_calories": day_total_cal,
                 "protein_g": protein_g,
                 "carbs_g": carbs_g,
                 "fat_g": fat_g,
@@ -1335,7 +1363,8 @@ class DietGenerator:
                 "calorie_intensity": intensity,
             },
             "daily_meals": daily_meals,
-            "notes": [daily.get("tips", "")] if daily.get("tips") else [],
+            "weekly_diets": weekly_diets,
+            "notes": [],
         }
 
     def _parse_grams(self, s: str) -> int:
