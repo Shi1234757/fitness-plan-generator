@@ -1,12 +1,13 @@
 """
-健身计划生成器 — 身体信息录入页面（三步向导式）
-Step 1: 基础信息 → Step 2: 训练目标 → Step 3: 强度选择
+健身计划生成器 — 身体信息录入页面（四步向导式）
+Step 1: 基础信息 → Step 2: 训练目标 → Step 3: 强度选择 → Step 4: 饮食偏好
 """
 
 import tkinter as tk
 from tkinter import ttk, messagebox
 import os
 import sys
+import json
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import (
@@ -15,18 +16,28 @@ from config import (
 )
 from views.scrolled_frame import ScrolledFrame
 
+# 常见过敏源和忌口
+ALLERGY_OPTIONS = [
+    "鸡蛋", "牛奶", "花生", "海鲜", "虾蟹", "大豆",
+    "麸质(小麦)", "坚果", "芝麻", "芒果",
+]
+DISLIKE_OPTIONS = [
+    "辛辣", "油腻", "生冷", "腌制", "甜食",
+    "内脏", "肥肉", "香菜", "苦瓜", "青椒",
+]
+
 
 class BodyInfoView:
-    """三步向导式身体信息录入页面"""
+    """四步向导式身体信息录入页面"""
 
-    STEP_LABELS = ["基础信息", "训练目标", "强度选择"]
+    STEP_LABELS = ["基础信息", "训练目标", "强度选择", "饮食偏好"]
 
     def __init__(self, parent, db, user, on_save):
         self.parent = parent
         self.db = db
         self.user = user
         self.on_save = on_save
-        self.current_step = 0  # 0=基础信息, 1=训练目标, 2=强度选择
+        self.current_step = 0  # 0=基础信息, 1=训练目标, 2=强度选择, 3=饮食偏好
 
         # 临时数据存储
         self.temp_data = {
@@ -39,6 +50,13 @@ class BodyInfoView:
             "goal": "减脂",
             "intensity_level": "标准",
         }
+
+        # 饮食偏好复选框变量
+        self.allergy_vars = {}
+        self.dislike_vars = {}
+
+        # 从数据库加载已有饮食偏好
+        self._load_dietary_prefs()
 
         # 构建界面
         self.frame = tk.Frame(parent, bg=Colors.BG_MAIN)
@@ -88,6 +106,7 @@ class BodyInfoView:
         self._build_step1()
         self._build_step2()
         self._build_step3()
+        self._build_step4()
 
         # 导航按钮
         self._build_navigation()
@@ -101,21 +120,21 @@ class BodyInfoView:
     # ============================================================
 
     def _draw_step_indicator(self):
-        """在 Canvas 上绘制步骤指示器"""
+        """在 Canvas 上绘制步骤指示器（4步）"""
         self.indicator_canvas.delete("all")
         w = self.indicator_canvas.winfo_width()
         if w < 100:
             w = 700
 
         h = 60
-        cx = [w * 0.2, w * 0.5, w * 0.8]
+        cx = [w * 0.13, w * 0.38, w * 0.63, w * 0.88]
         cy = 28
         r = 18
         line_y = cy
 
-        for i in range(3):
+        for i in range(4):
             # 连接线
-            if i < 2:
+            if i < 3:
                 self.indicator_canvas.create_line(
                     cx[i] + r + 6, line_y, cx[i + 1] - r - 6, line_y,
                     fill=Colors.GOLD_PRIMARY if i < self.current_step else Colors.BORDER_LIGHT,
@@ -503,6 +522,95 @@ class BodyInfoView:
                 cd["check"].configure(text="", bg=Colors.BG_TERTIARY)
 
     # ============================================================
+    # Step 4: 饮食偏好
+    # ============================================================
+
+    def _build_step4(self):
+        """构建步骤4 — 饮食偏好（过敏源 / 忌口）"""
+        step = tk.Frame(self.content_container, bg=Colors.BG_SECONDARY)
+        self.step4_frame = step
+
+        # 标题
+        tk.Label(
+            step, text="饮食偏好设置",
+            font=Fonts.TITLE_CARD, fg=Colors.TEXT_PRIMARY, bg=Colors.BG_SECONDARY,
+        ).pack(anchor="w", padx=PADDING_LARGE * 1.5, pady=(PADDING_LARGE, PADDING_SMALL))
+
+        tk.Label(
+            step, text="选择后，饮食计划将自动排除含该成分的套餐（可多选）",
+            font=Fonts.SMALL, fg=Colors.TEXT_SECONDARY, bg=Colors.BG_SECONDARY,
+        ).pack(anchor="w", padx=PADDING_LARGE * 1.5, pady=(0, PADDING_LARGE))
+
+        # 过敏源区域
+        tk.Label(
+            step, text="⚠ 过敏源", font=Fonts.BODY_BOLD,
+            fg=Colors.WARNING, bg=Colors.BG_SECONDARY,
+        ).pack(anchor="w", padx=PADDING_LARGE * 1.5, pady=(0, PADDING_SMALL))
+
+        self.allergy_check_frame = tk.Frame(step, bg=Colors.BG_SECONDARY)
+        self.allergy_check_frame.pack(fill="x", padx=PADDING_LARGE * 1.5, pady=(0, PADDING_MEDIUM))
+
+        for item in ALLERGY_OPTIONS:
+            var = tk.BooleanVar(value=False)
+            self.allergy_vars[item] = var
+        self._render_checkboxes(self.allergy_check_frame, ALLERGY_OPTIONS, self.allergy_vars, 4)
+
+        # 忌口区域
+        tk.Label(
+            step, text="🚫 忌口 / 不喜欢",
+            font=Fonts.BODY_BOLD, fg=Colors.WARNING, bg=Colors.BG_SECONDARY,
+        ).pack(anchor="w", padx=PADDING_LARGE * 1.5, pady=(PADDING_LARGE, PADDING_SMALL))
+
+        self.dislike_check_frame = tk.Frame(step, bg=Colors.BG_SECONDARY)
+        self.dislike_check_frame.pack(fill="x", padx=PADDING_LARGE * 1.5, pady=(0, PADDING_MEDIUM))
+
+        for item in DISLIKE_OPTIONS:
+            var = tk.BooleanVar(value=False)
+            self.dislike_vars[item] = var
+        self._render_checkboxes(self.dislike_check_frame, DISLIKE_OPTIONS, self.dislike_vars, 4)
+
+    def _refresh_step4(self):
+        """刷新步骤4 — 从已保存偏好恢复勾选状态"""
+        # 无操作，加载时已从 DB 恢复
+        pass
+
+    def _load_dietary_prefs(self):
+        """从数据库加载已有饮食偏好，恢复勾选状态"""
+        prefs = self.db.get_dietary_prefs(self.user["id"])
+        allergies = prefs.get("allergies", [])
+        dislikes = prefs.get("dislikes", [])
+
+        for item in ALLERGY_OPTIONS:
+            if item in allergies and item in self.allergy_vars:
+                self.allergy_vars[item].set(True)
+
+        for item in DISLIKE_OPTIONS:
+            if item in dislikes and item in self.dislike_vars:
+                self.dislike_vars[item].set(True)
+
+    def _collect_dietary_prefs(self):
+        """收集当前勾选的饮食偏好"""
+        allergies = [k for k, v in self.allergy_vars.items() if v.get()]
+        dislikes = [k for k, v in self.dislike_vars.items() if v.get()]
+        return {"allergies": allergies, "dislikes": dislikes}
+
+    def _render_checkboxes(self, parent, options, var_dict, cols):
+        """渲染多选复选框网格"""
+        for i, item in enumerate(options):
+            row = i // cols
+            col = i % cols
+            cb = tk.Checkbutton(
+                parent, text=item, variable=var_dict[item],
+                font=Fonts.SMALL,
+                fg=Colors.TEXT_PRIMARY,
+                bg=Colors.BG_SECONDARY,
+                selectcolor=Colors.BG_TERTIARY,
+                activebackground=Colors.BG_SECONDARY,
+                activeforeground=Colors.GOLD_PRIMARY,
+            )
+            cb.grid(row=row, column=col, sticky="w", padx=5, pady=2)
+
+    # ============================================================
     # 导航按钮
     # ============================================================
 
@@ -551,29 +659,31 @@ class BodyInfoView:
     # ============================================================
 
     def _go_step(self, step_idx):
-        """跳转到指定步骤"""
+        """跳转到指定步骤（0-3）"""
         self.current_step = step_idx
 
         # 隐藏所有步骤
-        for f in [self.step1_frame, self.step2_frame, self.step3_frame]:
+        for f in [self.step1_frame, self.step2_frame, self.step3_frame, self.step4_frame]:
             f.pack_forget()
 
         # 显示当前步骤
-        steps = [self.step1_frame, self.step2_frame, self.step3_frame]
+        steps = [self.step1_frame, self.step2_frame, self.step3_frame, self.step4_frame]
         steps[step_idx].pack(fill="both", expand=True)
 
-        # 特殊处理：步骤3需要刷新内容
+        # 特殊处理：步骤3需刷新强度内容，步骤4需刷新饮食偏好
         if step_idx == 2:
             self._refresh_step3()
+        elif step_idx == 3:
+            self._refresh_step4()
 
         # 更新导航按钮
         self.prev_btn.pack_forget()
         if step_idx > 0:
             self.prev_btn.pack(side="left")
 
-        if step_idx < 2:
+        if step_idx < 3:
             self.next_btn.configure(text="下一步 →", command=self._next_step)
-            self.step_hint.configure(text=f"步骤 {step_idx + 1}/3")
+            self.step_hint.configure(text=f"步骤 {step_idx + 1}/4")
         else:
             self.next_btn.configure(text="✓ 保存信息", command=self._save)
             self.step_hint.configure(text="最后一步，确认无误后提交")
@@ -601,6 +711,8 @@ class BodyInfoView:
             self._sync_form_data()
         elif self.current_step == 2:
             self.temp_data["goal"] = self.goal_var.get()
+
+        self._go_step(self.current_step - 1)
 
         self._go_step(self.current_step - 1)
 
@@ -667,11 +779,16 @@ class BodyInfoView:
             intensity_level=d["intensity_level"],
         )
 
-        if ok:
-            messagebox.showinfo("保存成功", "身体信息已更新")
-            self.on_save()
-        else:
+        if not ok:
             messagebox.showerror("保存失败", msg)
+            return
+
+        # 保存饮食偏好
+        prefs = self._collect_dietary_prefs()
+        self.db.save_dietary_prefs(self.user["id"], prefs)
+
+        messagebox.showinfo("保存成功", "身体信息与饮食偏好已更新")
+        self.on_save()
 
     def _load(self):
         """从数据库加载已有数据"""

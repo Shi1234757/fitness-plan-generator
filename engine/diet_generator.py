@@ -20,6 +20,34 @@ class DietGenerator:
     def __init__(self):
         self._current_goal = "减脂"
         self._intensity_level = "标准"
+
+        # 饮食偏好：过敏源/忌口
+        self.dietary_prefs = {}
+
+        # 食材 -> 过敏原/忌口 关键词映射
+        # 键：选项文案（来自 ALLERGY_OPTIONS / DISLIKE_OPTIONS）；值：匹配关键词列表
+        self.food_restriction_map = {
+            "鸡蛋": ["蛋", "鸡蛋", "水煮蛋", "茶叶蛋", "煎蛋", "炒蛋", "蛋花", "蛋羹", "蛋白", "蛋黄"],
+            "牛奶": ["牛奶", "酸奶", "奶酪", "芝士", "奶昔", "拿铁", "奶茶", "奶油", "奶", "燕麦粥"],
+            "花生": ["花生", "花生米", "花生酱"],
+            "海鲜": ["鱼", "虾", "蟹", "贝", "鱿鱼", "章鱼", "海带", "紫菜", "三文鱼", "鲈鱼", "龙利鱼", "虾仁", "蛤蜊", "扇贝", "海鲜"],
+            "虾蟹": ["虾", "蟹", "虾仁", "皮皮虾", "螃蟹", "大闸蟹"],
+            "大豆": ["豆腐", "豆浆", "豆干", "豆皮", "毛豆", "黄豆", "黑豆", "纳豆", "腐竹", "大豆"],
+            "麸质(小麦)": ["麦", "面", "面包", "馒头", "包子", "饺子", "饼", "麦片", "燕麦", "糙米", "杂粮", "荞麦", "意面", "全麦"],
+            "坚果": ["核桃", "杏仁", "腰果", "榛子", "松子", "瓜子", "坚果"],
+            "芝麻": ["芝麻", "芝麻酱", "芝麻糊"],
+            "芒果": ["芒果", "杨枝甘露"],
+            "辛辣": ["辣", "辣椒", "花椒", "芥末", "咖喱"],
+            "油腻": ["炸", "油", "煎", "红烧", "糖醋", "肥", "五花肉"],
+            "生冷": ["生", "冰", "凉", "沙拉", "刺身"],
+            "腌制": ["腌", "腊", "熏", "火腿", "香肠", "培根", "咸菜"],
+            "甜食": ["糖", "甜", "蛋糕", "巧克力", "冰淇淋", "奶茶"],
+            "内脏": ["肝", "肠", "肚", "肺", "肾", "脑", "心", "杂"],
+            "肥肉": ["肥", "五花肉", "肥肉", "东坡肉"],
+            "香菜": ["香菜", "芫荽"],
+            "苦瓜": ["苦瓜"],
+            "青椒": ["青椒", "尖椒", "辣椒"],
+        }
         self._build_food_library()
 
     # ============================================================
@@ -887,15 +915,20 @@ class DietGenerator:
         lunch_target = round(target_calories * 0.40)
         dinner_target = round(target_calories * 0.30)
 
-        # 增肌使用高蛋白大份量餐库，减脂/维持使用标准餐库
+        # 根据饮食偏好过滤餐库
+        keywords = self._get_restriction_keywords()
         if self._current_goal == "增肌":
-            breakfast = self._pick_best(self.breakfast_muscle_combos, breakfast_target)
-            lunch = self._pick_best(self.lunch_muscle_combos, lunch_target)
-            dinner = self._pick_best(self.dinner_muscle_combos, dinner_target)
+            b_combos = self._filter_combos(self.breakfast_muscle_combos, keywords, "早餐")
+            l_combos = self._filter_combos(self.lunch_muscle_combos, keywords, "午餐")
+            d_combos = self._filter_combos(self.dinner_muscle_combos, keywords, "晚餐")
         else:
-            breakfast = self._pick_best(self.breakfast_combos, breakfast_target)
-            lunch = self._pick_best(self.lunch_combos, lunch_target)
-            dinner = self._pick_best(self.dinner_combos, dinner_target)
+            b_combos = self._filter_combos(self.breakfast_combos, keywords, "早餐")
+            l_combos = self._filter_combos(self.lunch_combos, keywords, "午餐")
+            d_combos = self._filter_combos(self.dinner_combos, keywords, "晚餐")
+
+        breakfast = self._pick_best(b_combos, breakfast_target)
+        lunch = self._pick_best(l_combos, lunch_target)
+        dinner = self._pick_best(d_combos, dinner_target)
 
         total_actual = breakfast["total_calories"] + lunch["total_calories"] + dinner["total_calories"]
 
@@ -986,15 +1019,16 @@ class DietGenerator:
         """生成一周食谱（根据目标差异化）"""
         self._current_goal = goal
 
-        # 根据目标选择对应餐库
+        # 根据目标选择对应餐库，并按饮食偏好过滤
+        keywords = self._get_restriction_keywords()
         if goal == "增肌":
-            breakfast_combos = self.breakfast_muscle_combos
-            lunch_combos = self.lunch_muscle_combos
-            dinner_combos = self.dinner_muscle_combos
+            breakfast_combos = self._filter_combos(self.breakfast_muscle_combos, keywords, "早餐")
+            lunch_combos = self._filter_combos(self.lunch_muscle_combos, keywords, "午餐")
+            dinner_combos = self._filter_combos(self.dinner_muscle_combos, keywords, "晚餐")
         else:
-            breakfast_combos = self.breakfast_combos
-            lunch_combos = self.lunch_combos
-            dinner_combos = self.dinner_combos
+            breakfast_combos = self._filter_combos(self.breakfast_combos, keywords, "早餐")
+            lunch_combos = self._filter_combos(self.lunch_combos, keywords, "午餐")
+            dinner_combos = self._filter_combos(self.dinner_combos, keywords, "晚餐")
 
         daily_diets = []
         used_breakfast = set()
@@ -1118,14 +1152,106 @@ class DietGenerator:
         self._current_goal = goal
         self._intensity_level = intensity_level
 
+    def set_dietary_prefs(self, prefs: dict):
+        """设置用户饮食偏好（过敏源/忌口）"""
+        self.dietary_prefs = prefs or {}
+
+    def _get_restriction_keywords(self) -> list:
+        """根据饮食偏好整理出所有需要过滤的关键词"""
+        if not self.dietary_prefs:
+            return []
+        allergies = self.dietary_prefs.get("allergies", [])
+        dislikes = self.dietary_prefs.get("dislikes", [])
+        keywords = set()
+        for item in allergies + dislikes:
+            for kw in self.food_restriction_map.get(item, [item]):
+                keywords.add(kw)
+        return list(keywords)
+
+    def _combo_contains_restrictions(self, combo: dict, keywords: list) -> bool:
+        """判断套餐是否包含用户限制的食材"""
+        if not keywords:
+            return False
+        text = " ".join([item.get("food", "") for item in combo.get("items", [])])
+        for kw in keywords:
+            if kw in text:
+                return True
+        return False
+
+    def _filter_combos(self, combos: list, keywords: list, meal_name: str = "") -> list:
+        """过滤掉包含限制食材的套餐；如全部排除则自动替换过敏原食材"""
+        if not keywords:
+            return combos
+        filtered = [c for c in combos if not self._combo_contains_restrictions(c, keywords)]
+        if filtered:
+            return filtered
+        # 自动清洗原始套餐：移除过敏原食材并用通用安全食材补足
+        cleaned = []
+        for c in combos:
+            new_c = self._clean_combo(c, keywords)
+            if new_c:
+                cleaned.append(new_c)
+        if cleaned:
+            return cleaned
+        # 极端情况仍返回原列表，避免程序崩溃
+        return combos
+
+    def _clean_combo(self, combo: dict, keywords: list) -> dict:
+        """清洗套餐：移除含过敏原/忌口的食材，并用通用安全食材补足热量"""
+        safe_items = []
+        removed_cal = 0
+        for item in combo.get("items", []):
+            food = item.get("food", "")
+            if any(kw in food for kw in keywords):
+                removed_cal += item.get("calories", 0)
+            else:
+                safe_items.append(item.copy())
+
+        if not safe_items:
+            return None
+
+        # 通用安全替代食材（按热量从低到高排列，优先补充）
+        substitutes = [
+            {"food": "蒸红薯", "portion": "150g", "calories": 135},
+            {"food": "蒸玉米", "portion": "1根", "calories": 170},
+            {"food": "杂粮饭", "portion": "100g", "calories": 130},
+            {"food": "鸡胸肉", "portion": "100g", "calories": 120},
+            {"food": "酱牛肉", "portion": "80g", "calories": 136},
+            {"food": "清炒时蔬", "portion": "200g", "calories": 60},
+            {"food": "凉拌木耳", "portion": "150g", "calories": 50},
+            {"food": "蒜蓉生菜", "portion": "200g", "calories": 40},
+        ]
+
+        # 循环补充热量，并跳过仍然触发限制的食材
+        idx = 0
+        max_iter = 20
+        while removed_cal > 0 and idx < len(substitutes) and max_iter > 0:
+            sub = substitutes[idx % len(substitutes)]
+            if not any(kw in sub["food"] for kw in keywords):
+                safe_items.append(sub.copy())
+                removed_cal -= sub["calories"]
+                idx += 1
+            else:
+                idx += 1
+            max_iter -= 1
+
+        total = sum(i.get("calories", 0) for i in safe_items)
+        new_combo = combo.copy()
+        new_combo["items"] = safe_items
+        new_combo["total_calories"] = total
+        new_combo["name"] = combo.get("name", "") + "（已替换过敏原食材）"
+        return new_combo
+
     def generate_diet_plan(self, body: Dict) -> Dict:
         """生成饮食计划，返回 DietView._render_diet 期望的格式"""
         target_calories = body.get("target_daily_calories") or body.get("tdee") or 2000
         intensity = body.get("intensity_level", self._intensity_level)
         goal = body.get("goal", self._current_goal)
+        dietary_prefs = body.get("dietary_prefs", {})
 
         self._current_goal = goal
         self._intensity_level = intensity
+        self.set_dietary_prefs(dietary_prefs)
 
         # 调用现有方法生成一日三餐
         daily = self.generate_daily_diet(target_calories, intensity)

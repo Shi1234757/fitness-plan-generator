@@ -122,6 +122,9 @@ class DietView:
             self._show_placeholder("身体信息不完整，请补充身高、体重、年龄", Colors.WARNING)
             return None
 
+        # 饮食偏好
+        dietary_prefs = self.auth.db.get_dietary_prefs(user_id)
+
         # 默认值填充
         body = {
             "height": info["height"],
@@ -136,6 +139,7 @@ class DietView:
             "bmi": info.get("bmi"),
             "bmr": info.get("bmr"),
             "tdee": info.get("tdee"),
+            "dietary_prefs": dietary_prefs,
         }
 
         # 尝试从 plan 提取更准确的宏量指标

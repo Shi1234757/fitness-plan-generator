@@ -65,8 +65,11 @@ class ScrolledFrame(tk.Frame):
         """外层 Frame 尺寸变化时，让 canvas 占满整个可用区域"""
         if event.width <= 1 or event.height <= 1:
             return
-        # canvas 宽度 = Frame 宽度 - scrollbar 宽度
-        sb_w = self.scrollbar.winfo_width() if self.scrollbar.winfo_ismapped() else 16
+        # 仅当滚动条可见时才预留其宽度
+        if self.scrollbar.winfo_ismapped():
+            sb_w = self.scrollbar.winfo_width()
+        else:
+            sb_w = 0
         new_w = max(event.width - sb_w, 1)
         self.canvas.configure(width=new_w, height=event.height)
         self.canvas.itemconfig(self.canvas_window, width=new_w)
@@ -90,6 +93,11 @@ class ScrolledFrame(tk.Frame):
 
     def _do_update_scrollregion(self):
         self._pending_update = False
+        # 先同步内部窗口高度，确保 bbox 能包含完整内容
+        self.update_idletasks()
+        req_h = self.inner.winfo_reqheight()
+        if req_h > 1:
+            self.canvas.itemconfig(self.canvas_window, height=req_h)
         bbox = self.canvas.bbox("all")
         if bbox:
             self.canvas.configure(scrollregion=bbox)
@@ -100,7 +108,8 @@ class ScrolledFrame(tk.Frame):
 
     def _on_mousewheel(self, event):
         """鼠标滚轮滚动"""
-        self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        delta = event.delta if abs(event.delta) <= 120 else int(event.delta / 120 * 120)
+        self.canvas.yview_scroll(int(-1 * (delta / 30)), "units")
 
     def scroll_to_top(self):
         """滚动到顶部"""
@@ -113,3 +122,15 @@ class ScrolledFrame(tk.Frame):
             for child in widget.winfo_children():
                 _bind_recursive(child)
         _bind_recursive(self.inner)
+
+    def refresh(self):
+        """强制刷新滚动区域"""
+        self._update_scrollregion()
+
+    def ensure_min_height(self):
+        """确保内部窗口至少与 canvas 同高，避免空白显示问题"""
+        self.update_idletasks()
+        canvas_h = self.canvas.winfo_height()
+        if canvas_h > 1:
+            self.canvas.itemconfig(self.canvas_window, height=canvas_h)
+        self.refresh()

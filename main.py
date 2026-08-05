@@ -132,6 +132,7 @@ class App:
         """登录成功后的处理"""
         self.auth_manager = auth_manager
         username = auth_manager.get_current_username()
+        db = auth_manager.db
 
         # 隐藏登录/注册页面
         if self.login_view:
@@ -142,7 +143,29 @@ class App:
         # 更新窗口标题
         self.root.title(f"{APP_NAME} - {username}")
 
-        # 显示主面板（阶段三实现）
+        # 检查是否需要引导（新用户无身体信息才触发）
+        if not db.is_onboarding_completed(auth_manager.current_user["id"]):
+            bmi = db.get_body_info(auth_manager.current_user["id"])
+            # 已有身体信息的用户自动标记为引导完成
+            if bmi and bmi.get("height") and bmi.get("weight") and bmi.get("age"):
+                db.set_onboarding_completed(auth_manager.current_user["id"])
+                self._show_main()
+            else:
+                self._show_onboarding()
+        else:
+            self._show_main()
+
+    def _show_onboarding(self):
+        """显示新用户引导向导"""
+        from views.onboarding_view import OnboardingView
+        self.onboarding_view = OnboardingView(
+            self.root, self.auth_manager.db, self.auth_manager,
+            self._on_onboarding_complete,
+        )
+        self.onboarding_view.show()
+
+    def _on_onboarding_complete(self):
+        """引导完成回调"""
         self._show_main()
 
     def _show_main(self):
