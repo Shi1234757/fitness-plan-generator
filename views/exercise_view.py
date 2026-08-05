@@ -7,9 +7,11 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 import os
 import sys
+import webbrowser
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import Colors, Fonts, PADDING_LARGE, PADDING_MEDIUM, PADDING_SMALL
+from db.database import is_allowed_video_url
 
 
 class ExerciseView:
@@ -265,6 +267,11 @@ class ExerciseView:
             tk.Label(tags, text=" [自定义]", font=Fonts.SMALL,
                      fg=Colors.WARNING, bg=Colors.BG_SECONDARY).pack(side="left")
 
+        # 视频链接按钮
+        video_url = ex.get("video_url", "")
+        if video_url and video_url.strip():
+            self._render_video_button(inner, video_url.strip())
+
         # 描述
         self._render_section(inner, "动作描述", ex.get("description", ""))
 
@@ -290,6 +297,38 @@ class ExerciseView:
                 command=lambda: self._delete_exercise(ex),
             )
             del_btn.pack(anchor="w", pady=(12, 0))
+
+    def _render_video_button(self, parent, url):
+        """渲染教学视频链接按钮"""
+        vid_frame = tk.Frame(parent, bg=Colors.BG_SECONDARY)
+        vid_frame.pack(fill="x", pady=(10, 0))
+
+        btn = tk.Button(
+            vid_frame,
+            text="▶ 观看教学视频",
+            font=Fonts.BODY,
+            fg=Colors.BG_MAIN,
+            bg=Colors.SUCCESS,
+            activeforeground=Colors.BG_MAIN,
+            activebackground=Colors.TEXT_PRIMARY,
+            relief="flat",
+            cursor="hand2",
+            bd=0,
+            padx=16, pady=6,
+            command=lambda: webbrowser.open(url),
+        )
+        btn.pack(side="left")
+
+        # 截断显示 URL
+        display_url = url if len(url) <= 60 else url[:57] + "..."
+        tk.Label(
+            vid_frame,
+            text=display_url,
+            font=Fonts.SMALL,
+            fg=Colors.TEXT_SECONDARY,
+            bg=Colors.BG_SECONDARY,
+            anchor="w",
+        ).pack(side="left", padx=8)
 
     def _render_section(self, parent, title, content, color=Colors.TEXT_PRIMARY):
         """渲染一个段落"""
@@ -345,6 +384,7 @@ class ExerciseView:
             ("description", "动作描述 *", ""),
             ("steps", "动作要领步骤", ""),
             ("safety_tips", "安全提示 / 防受伤指南", ""),
+            ("video_url", "教学视频链接（可选，限抖音/哔哩哔哩/快手等国内平台）", ""),
         ]
 
         entries = {}
@@ -425,13 +465,24 @@ class ExerciseView:
         steps = entries["steps"].get("1.0", "end-1c").strip()
         safety = entries["safety_tips"].get("1.0", "end-1c").strip()
 
+        # 视频链接字段处理
+        video_entry = entries.get("video_url")
+        if video_entry and hasattr(video_entry, "get"):
+            video_url = video_entry.get().strip()
+        else:
+            video_url = ""
+
         if not name or not target or not desc:
             self.add_error.config(text="请填写动作名称、目标肌群和描述")
             return
 
+        if video_url and not is_allowed_video_url(video_url):
+            self.add_error.config(text="教学视频仅支持抖音、哔哩哔哩、快手等国内平台链接")
+            return
+
         user_id = self.auth.get_current_user_id()
         ok, msg = self.auth.db.add_user_exercise(
-            user_id, name, target, desc, steps, safety, category
+            user_id, name, target, desc, steps, safety, category, video_url
         )
 
         if ok:

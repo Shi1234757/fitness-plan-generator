@@ -7,7 +7,9 @@ import sqlite3
 import os
 import sys
 import hashlib
+import re
 from datetime import datetime
+from urllib.parse import urlparse
 
 # 确保能找到项目根目录的 config 模块
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -15,6 +17,32 @@ from config import DB_PATH, DATA_DIR
 
 # 固定 salt 用于密码哈希
 PASSWORD_SALT = "fitness_plan_gen_2024"
+
+# 允许的教学视频平台域名（国内主流视频平台）
+ALLOWED_VIDEO_HOSTS = {
+    "douyin.com",
+    "iesdouyin.com",
+    "bilibili.com",
+    "b23.tv",
+    "kuaishou.com",
+    "kuaishouapp.com",
+    "ixigua.com",
+    "tudou.com",
+    "youku.com",
+}
+
+
+def is_allowed_video_url(url: str) -> bool:
+    """校验视频链接是否来自允许的平台；空链接视为合法。"""
+    url = url.strip()
+    if not url:
+        return True
+    try:
+        host = urlparse(url).hostname or ""
+        host = re.sub(r"^www\.", "", host.lower())
+        return any(host == allowed or host.endswith(f".{allowed}") for allowed in ALLOWED_VIDEO_HOSTS)
+    except Exception:
+        return False
 
 
 def hash_password(password: str) -> str:
@@ -112,12 +140,18 @@ class Database:
                 steps           TEXT    NOT NULL,
                 safety_tips     TEXT    NOT NULL,
                 category        TEXT    NOT NULL,
+                video_url       TEXT    NOT NULL DEFAULT '',
                 is_builtin      INTEGER NOT NULL DEFAULT 0,
                 user_id         INTEGER,
                 created_at      TEXT    NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id)
             )
         """)
+
+        # 兼容旧表：添加视频链接字段
+        self._migrate_add_column("exercises", "video_url", "TEXT NOT NULL DEFAULT ''")
+        # 为已有数据库的核心动作补充视频链接
+        self._seed_exercise_videos()
 
         self.conn.commit()
 
@@ -309,11 +343,60 @@ class Database:
 
         cursor.executemany("""
             INSERT INTO exercises
-                (name, target_muscle, description, steps, safety_tips, category, is_builtin, user_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (name, target_muscle, description, steps, safety_tips, category, video_url, is_builtin, user_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?)
         """, exercises)
 
+        # 为核心动作添加教学视频链接
+        self._seed_exercise_videos()
+
         self.conn.commit()
+
+    def _seed_exercise_videos(self):
+        """为内置动作添加国内教学视频链接（现有动作更新）
+
+        视频来源限定在抖音、哔哩哔哩、快手等国内主流平台；
+        使用平台搜索链接，方便用户选择具体视频。
+        """
+        # 按平台简单分配：力量/柔韧 → B站；有氧 → 抖音；其他 → 快手
+        videos = {
+            # 力量动作 — B站
+            "深蹲": "https://search.bilibili.com/all?keyword=深蹲动作教学",
+            "硬拉": "https://search.bilibili.com/all?keyword=硬拉动作教学",
+            "卧推": "https://search.bilibili.com/all?keyword=卧推动作教学",
+            "引体向上": "https://search.bilibili.com/all?keyword=引体向上教学",
+            "俯卧撑": "https://search.bilibili.com/all?keyword=俯卧撑动作教学",
+            "哑铃弯举": "https://search.bilibili.com/all?keyword=哑铃弯举教学",
+            "哑铃推举": "https://search.bilibili.com/all?keyword=哑铃推举教学",
+            "平板支撑": "https://search.bilibili.com/all?keyword=平板支撑教学",
+            "臀桥": "https://search.bilibili.com/all?keyword=臀桥动作教学",
+            "卷腹": "https://search.bilibili.com/all?keyword=卷腹动作教学",
+            "保加利亚分腿蹲": "https://search.bilibili.com/all?keyword=保加利亚分腿蹲教学",
+            "哑铃划船": "https://search.bilibili.com/all?keyword=哑铃划船教学",
+            "三头臂屈伸": "https://search.bilibili.com/all?keyword=三头臂屈伸教学",
+            "弓步行走": "https://search.bilibili.com/all?keyword=弓步行走教学",
+            "侧平举": "https://search.bilibili.com/all?keyword=侧平举教学",
+            "俄罗斯转体": "https://search.bilibili.com/all?keyword=俄罗斯转体教学",
+            "超人式": "https://search.bilibili.com/all?keyword=超人式背部训练教学",
+            # 有氧动作 — 抖音
+            "开合跳": "https://www.douyin.com/search/开合跳教学",
+            "波比跳": "https://www.douyin.com/search/波比跳教学",
+            "高抬腿": "https://www.douyin.com/search/高抬腿教学",
+            "登山跑": "https://www.douyin.com/search/登山跑教学",
+            "跳绳": "https://www.douyin.com/search/跳绳教学",
+            # 柔韧动作 — 快手
+            "拉伸-腿后侧": "https://www.kuaishou.com/search/video?searchKey=拉伸腿后侧",
+            "拉伸-胸部": "https://www.kuaishou.com/search/video?searchKey=拉伸胸部",
+            "拉伸-背部": "https://www.kuaishou.com/search/video?searchKey=拉伸背部",
+            "拉伸-大腿前侧": "https://www.kuaishou.com/search/video?searchKey=拉伸大腿前侧",
+            "拉伸-髋屈肌": "https://www.kuaishou.com/search/video?searchKey=拉伸髋屈肌",
+        }
+        cursor = self.conn.cursor()
+        for name, url in videos.items():
+            cursor.execute(
+                "UPDATE exercises SET video_url = ? WHERE name = ? AND is_builtin = 1",
+                (url, name),
+            )
 
     # ============================================================
     # 用户操作
@@ -369,13 +452,13 @@ class Database:
         """获取所有动作（用于构建计划动作池）"""
         cursor = self.conn.cursor()
         cursor.execute(
-            "SELECT name, target_muscle, description, safety_tips, category "
+            "SELECT name, target_muscle, description, safety_tips, category, video_url "
             "FROM exercises ORDER BY category, target_muscle"
         )
         rows = cursor.fetchall()
         return [
             {"name": r[0], "target_muscle": r[1], "description": r[2],
-             "safety_tips": r[3], "category": r[4]}
+             "safety_tips": r[3], "category": r[4], "video_url": r[5]}
             for r in rows
         ]
 
@@ -539,24 +622,40 @@ class Database:
 
     def add_user_exercise(self, user_id: int, name: str, target_muscle: str,
                           description: str, steps: str, safety_tips: str,
-                          category: str) -> tuple[bool, str]:
+                          category: str, video_url: str = "") -> tuple[bool, str]:
         """用户添加新动作"""
         if not name.strip() or not target_muscle.strip() or not description.strip():
             return False, "动作名称、目标肌群和描述不能为空"
+        if not is_allowed_video_url(video_url):
+            return False, "教学视频仅支持抖音、哔哩哔哩、快手等国内平台链接"
 
         try:
             cursor = self.conn.cursor()
             now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             cursor.execute("""
                 INSERT INTO exercises
-                    (name, target_muscle, description, steps, safety_tips, category, is_builtin, user_id, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+                    (name, target_muscle, description, steps, safety_tips, category, video_url, is_builtin, user_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
             """, (name.strip(), target_muscle.strip(), description.strip(),
-                  steps.strip(), safety_tips.strip(), category, user_id, now))
+                  steps.strip(), safety_tips.strip(), category, video_url.strip() if video_url else "",
+                  user_id, now))
             self.conn.commit()
             return True, "动作添加成功"
         except Exception as e:
             return False, f"添加失败：{e}"
+
+    def update_exercise_video(self, exercise_id: int, video_url: str) -> tuple[bool, str]:
+        """更新某个动作的教学视频链接"""
+        if not is_allowed_video_url(video_url):
+            return False, "教学视频仅支持抖音、哔哩哔哩、快手等国内平台链接"
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute("UPDATE exercises SET video_url = ? WHERE id = ?",
+                           (video_url.strip() if video_url else "", exercise_id))
+            self.conn.commit()
+            return True, "视频链接已更新"
+        except Exception as e:
+            return False, f"更新失败：{e}"
 
     def search_exercises(self, keyword: str) -> list[dict]:
         """按关键词搜索动作"""

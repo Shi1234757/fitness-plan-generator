@@ -117,6 +117,7 @@ class PlanGenerator:
                         "description": ex.get("description", ""),
                         "safety_tips": ex.get("safety_tips", ""),
                         "category": cat,
+                        "video_url": ex.get("video_url", ""),
                         **params,
                     })
             elif cat == "有氧":
@@ -124,11 +125,13 @@ class PlanGenerator:
                     "name": name, "category": cat,
                     "duration": "4组x30秒" if name in ("波比跳", "高抬腿", "登山跑") else "5分钟",
                     "intensity": "高" if name == "波比跳" else "中高" if name in ("高抬腿", "登山跑") else "中等",
+                    "video_url": ex.get("video_url", ""),
                 })
             elif cat == "柔韧":
                 pool["柔韧"].append({
                     "name": name, "category": cat,
                     "duration": "30秒/每侧" if "侧" in name or "髋" in name else "30秒",
+                    "video_url": ex.get("video_url", ""),
                 })
 
         self.pool = pool
@@ -555,6 +558,8 @@ class PlanGenerator:
 
     def _pick(self, category: str, subcategory: str, count: int = 1) -> List[Dict]:
         """从动作池中选取指定数量的动作，按当前目标应用训练参数"""
+        import random
+
         available = self.pool.get(category, {}).get(subcategory, [])
         selected = available[: min(count, len(available))]
 
@@ -566,7 +571,8 @@ class PlanGenerator:
             {"name": ex["name"], "sets": goal_params["sets"],
              "reps": goal_params["reps"],
              "rest_seconds": goal_params["rest"],
-             "group": subcategory}
+             "group": subcategory,
+             "video_url": ex.get("video_url", "")}
             for ex in selected
         ]
 

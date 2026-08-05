@@ -8,6 +8,7 @@ from tkinter import ttk, messagebox
 import os
 import sys
 import json
+import webbrowser
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import Colors, Fonts, PADDING_LARGE, PADDING_MEDIUM, PADDING_SMALL
@@ -26,6 +27,7 @@ class PlanView:
         self.exporter = Exporter()
         self.current_plan = None
         self._diet_view = None  # 饮食页面引用，用于联动生成
+        self._exercise_video_map = {}  # 动作名 -> 视频链接
 
         self.frame = tk.Frame(parent, bg=Colors.BG_MAIN)
         self._build_ui()
@@ -228,6 +230,7 @@ class PlanView:
                  anchor="w", justify="left").pack(fill="x", pady=(8, 0))
 
         # 每日计划
+        self._build_exercise_video_map(plan)
         schedule = plan["weekly_schedule"]
         for day in schedule:
             self._render_day_card(day)
@@ -250,6 +253,42 @@ class PlanView:
 
         # 为新渲染的内容递归绑定滚轮事件
         self.scrolled.bind_all_mousewheel()
+
+    def _build_exercise_video_map(self, plan):
+        """根据计划数据建立动作名到视频链接的映射；缺失时尝试从动作库补齐。"""
+        self._exercise_video_map = {}
+        for day in plan.get("weekly_schedule", []):
+            for ex in day.get("exercises", []):
+                name = ex.get("name", "").strip()
+                url = ex.get("video_url", "").strip()
+                if name:
+                    self._exercise_video_map[name] = url
+        # 对没有视频链接的动作，回查数据库
+        missing = [name for name, url in self._exercise_video_map.items() if not url]
+        if missing:
+            try:
+                for ex in self.auth.db.get_exercises_for_plan():
+                    name = ex.get("name", "").strip()
+                    if name in missing and name not in self._exercise_video_map:
+                        self._exercise_video_map[name] = ex.get("video_url", "").strip()
+                    elif name in self._exercise_video_map and not self._exercise_video_map[name]:
+                        self._exercise_video_map[name] = ex.get("video_url", "").strip()
+            except Exception:
+                pass
+
+    def _open_exercise_video(self, name):
+        """点击动作名称时打开对应的教学视频"""
+        url = self._exercise_video_map.get(name, "").strip()
+        if not url:
+            messagebox.showinfo(
+                "暂无视频",
+                f"「{name}」暂无教学视频，请先到「动作库」页面为其添加国内平台视频链接。"
+            )
+            return
+        try:
+            webbrowser.open(url, new=2)
+        except Exception as e:
+            messagebox.showerror("打开失败", f"无法打开教学视频：{e}")
 
     def _render_day_card(self, day):
         """渲染单日卡片"""
@@ -293,9 +332,25 @@ class PlanView:
             ex_frame = tk.Frame(inner, bg=Colors.BG_TERTIARY)
             ex_frame.pack(fill="x", pady=1)
 
-            tk.Label(ex_frame, text=f"  {ex['name']}", font=Fonts.BODY_BOLD,
-                     fg=Colors.TEXT_PRIMARY, bg=Colors.BG_TERTIARY,
-                     width=18, anchor="w").pack(side="left", ipady=4)
+            name = ex.get("name", "").strip()
+            has_video = bool(self._exercise_video_map.get(name, "").strip())
+
+            name_label = tk.Label(
+                ex_frame,
+                text=f"  {name}",
+                font=Fonts.BODY_BOLD,
+                fg=Colors.GOLD_PRIMARY if has_video else Colors.TEXT_PRIMARY,
+                bg=Colors.BG_TERTIARY,
+                width=18,
+                anchor="w",
+                cursor="hand2" if has_video else "arrow",
+            )
+            name_label.pack(side="left", ipady=4)
+            if has_video:
+                name_label.bind(
+                    "<Button-1>",
+                    lambda event, n=name: self._open_exercise_video(n)
+                )
 
             tk.Label(ex_frame, text=f"{ex['sets']} 组 × {ex['reps']}",
                      font=Fonts.BODY, fg=Colors.GOLD_PRIMARY,
