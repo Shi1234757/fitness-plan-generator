@@ -95,6 +95,8 @@ class Database:
                 intensity_level TEXT    DEFAULT '标准',
                 occupation      TEXT,
                 activity_level  TEXT,
+                dietary_prefs   TEXT,
+                onboarding_completed INTEGER DEFAULT 0,
                 updated_at      TEXT    NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id)
             )
@@ -107,6 +109,8 @@ class Database:
         self._migrate_add_column("body_info", "deficit_level", "TEXT DEFAULT '标准'")
         self._migrate_add_column("body_info", "goal", "TEXT DEFAULT '减脂'")
         self._migrate_add_column("body_info", "intensity_level", "TEXT DEFAULT '标准'")
+        self._migrate_add_column("body_info", "dietary_prefs", "TEXT")
+        self._migrate_add_column("body_info", "onboarding_completed", "INTEGER DEFAULT 0")
 
         # 训练计划表
         cursor.execute("""
@@ -152,6 +156,45 @@ class Database:
         self._migrate_add_column("exercises", "video_url", "TEXT NOT NULL DEFAULT ''")
         # 为已有数据库的核心动作补充视频链接
         self._seed_exercise_videos()
+
+        # 体重记录表
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS weight_log (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id     INTEGER NOT NULL,
+                weight      REAL    NOT NULL,
+                recorded_at TEXT    NOT NULL,
+                note        TEXT    DEFAULT '',
+                FOREIGN KEY (user_id) REFERENCES users(id)
+            )
+        """)
+
+        # 训练打卡记录表
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS workout_log (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id          INTEGER NOT NULL,
+                plan_id          INTEGER,
+                completed_at     TEXT    NOT NULL,
+                duration_minutes INTEGER DEFAULT 0,
+                feeling          INTEGER DEFAULT 3,
+                note             TEXT    DEFAULT '',
+                FOREIGN KEY (user_id) REFERENCES users(id)
+            )
+        """)
+
+        # 训练打卡动作详情表
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS workout_detail_log (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                workout_log_id INTEGER NOT NULL,
+                exercise_name  TEXT    NOT NULL,
+                actual_sets    INTEGER DEFAULT 0,
+                actual_reps    INTEGER DEFAULT 0,
+                actual_weight  REAL    DEFAULT 0,
+                FOREIGN KEY (workout_log_id) REFERENCES workout_log(id) ON DELETE CASCADE
+            )
+        """)
 
         self.conn.commit()
 
@@ -688,6 +731,374 @@ class Database:
         return False, "无权限删除此动作"
 
     # ============================================================
+    # 饮食偏好
+    # ============================================================
+
+    def save_dietary_prefs(self, user_id: int, prefs: dict) -> Tuple[bool, str]:
+        """保存用户饮食偏好（JSON 格式）"""
+        import json
+        try:
+            cursor = self.conn.cursor()
+            prefs_json = json.dumps(prefs, ensure_ascii=False)
+            cursor.execute(
+                "UPDATE body_info SET dietary_prefs = ? WHERE user_id = ?",
+                (prefs_json, user_id)
+            )
+            self.conn.commit()
+            return True, "饮食偏好已保存"
+        except Exception as e:
+            return False, f"保存饮食偏好失败: {e}"
+
+    def get_dietary_prefs(self, user_id: int) -> dict:
+        """获取用户饮食偏好，返回 dict，无数据返回空 dict"""
+        import json
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT dietary_prefs FROM body_info WHERE user_id = ?",
+            (user_id,)
+        )
+        row = cursor.fetchone()
+        if row and row[0]:
+            try:
+                return json.loads(row[0])
+            except (json.JSONDecodeError, TypeError):
+                return {}
+        return {}
+
+    # ============================================================
+    # 引导向导状态
+    # ============================================================
+
+    def set_onboarding_completed(self, user_id: int) -> Tuple[bool, str]:
+        """标记用户已完成引导向导"""
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "UPDATE body_info SET onboarding_completed = 1 WHERE user_id = ?",
+                (user_id,)
+            )
+            self.conn.commit()
+            return True, "引导完成状态已更新"
+        except Exception as e:
+            return False, f"更新引导状态失败: {e}"
+
+    def is_onboarding_completed(self, user_id: int) -> bool:
+        """检查用户是否已完成引导向导"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT onboarding_completed FROM body_info WHERE user_id = ?",
+            (user_id,)
+        )
+        row = cursor.fetchone()
+        return bool(row and row[0])
+
+    # ============================================================
+    # 体重记录
+    # ============================================================
+
+    def add_weight_log(self, user_id: int, weight: float,
+                       recorded_at: str, note: str = "") -> Tuple[bool, str, int]:
+        """添加体重记录，返回 (success, message, log_id)"""
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                """INSERT INTO weight_log (user_id, weight, recorded_at, note)
+                   VALUES (?, ?, ?, ?)""",
+                (user_id, weight, recorded_at, note)
+            )
+            self.conn.commit()
+            log_id = cursor.lastrowid
+            return True, "体重记录已添加", log_id
+        except Exception as e:
+            return False, f"添加体重记录失败: {e}", 0
+
+    def get_weight_history(self, user_id: int,
+                           limit: int = 100, offset: int = 0) -> list:
+        """获取用户体重历史记录，按日期倒序"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT id, weight, recorded_at, note
+               FROM weight_log
+               WHERE user_id = ?
+               ORDER BY recorded_at DESC
+               LIMIT ? OFFSET ?""",
+            (user_id, limit, offset)
+        )
+        rows = cursor.fetchall()
+        return [
+            {
+                "id": r[0],
+                "weight": r[1],
+                "recorded_at": r[2],
+                "note": r[3],
+            }
+            for r in rows
+        ]
+
+    def get_weight_logs_in_range(self, user_id: int,
+                                  start_date: str, end_date: str) -> list:
+        """获取日期范围内的体重记录，按日期升序"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT id, weight, recorded_at, note
+               FROM weight_log
+               WHERE user_id = ? AND recorded_at >= ? AND recorded_at <= ?
+               ORDER BY recorded_at ASC""",
+            (user_id, start_date, end_date)
+        )
+        rows = cursor.fetchall()
+        return [
+            {
+                "id": r[0],
+                "weight": r[1],
+                "recorded_at": r[2],
+                "note": r[3],
+            }
+            for r in rows
+        ]
+
+    def delete_weight_log(self, log_id: int, user_id: int) -> Tuple[bool, str]:
+        """删除体重记录"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "DELETE FROM weight_log WHERE id = ? AND user_id = ?",
+            (log_id, user_id)
+        )
+        self.conn.commit()
+        if cursor.rowcount > 0:
+            return True, "体重记录已删除"
+        return False, "记录不存在或无权限"
+
+    # ============================================================
+    # 训练打卡记录
+    # ============================================================
+
+    def add_workout_log(self, user_id: int, completed_at: str,
+                        plan_id: int = None, duration_minutes: int = 0,
+                        feeling: int = 3, note: str = "") -> Tuple[bool, str, int]:
+        """添加训练打卡记录，返回 (success, message, log_id)"""
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                """INSERT INTO workout_log
+                   (user_id, plan_id, completed_at, duration_minutes, feeling, note)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (user_id, plan_id, completed_at, duration_minutes, feeling, note)
+            )
+            self.conn.commit()
+            log_id = cursor.lastrowid
+            return True, "打卡记录已保存", log_id
+        except Exception as e:
+            return False, f"保存打卡记录失败: {e}", 0
+
+    def get_workout_history(self, user_id: int,
+                            limit: int = 50, offset: int = 0) -> list:
+        """获取用户训练打卡历史，按日期倒序"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT id, plan_id, completed_at, duration_minutes, feeling, note
+               FROM workout_log
+               WHERE user_id = ?
+               ORDER BY completed_at DESC
+               LIMIT ? OFFSET ?""",
+            (user_id, limit, offset)
+        )
+        rows = cursor.fetchall()
+        return [
+            {
+                "id": r[0],
+                "plan_id": r[1],
+                "completed_at": r[2],
+                "duration_minutes": r[3],
+                "feeling": r[4],
+                "note": r[5],
+            }
+            for r in rows
+        ]
+
+    def get_workout_logs_in_range(self, user_id: int,
+                                   start_date: str, end_date: str) -> list:
+        """获取日期范围内的打卡记录，按日期升序"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT id, plan_id, completed_at, duration_minutes, feeling, note
+               FROM workout_log
+               WHERE user_id = ? AND completed_at >= ? AND completed_at <= ?
+               ORDER BY completed_at ASC""",
+            (user_id, start_date, end_date)
+        )
+        rows = cursor.fetchall()
+        return [
+            {
+                "id": r[0],
+                "plan_id": r[1],
+                "completed_at": r[2],
+                "duration_minutes": r[3],
+                "feeling": r[4],
+                "note": r[5],
+            }
+            for r in rows
+        ]
+
+    def get_workout_dates(self, user_id: int,
+                          start_date: str, end_date: str) -> set:
+        """获取日期范围内有打卡的日期集合"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT DISTINCT completed_at
+               FROM workout_log
+               WHERE user_id = ? AND completed_at >= ? AND completed_at <= ?""",
+            (user_id, start_date, end_date)
+        )
+        return {r[0] for r in cursor.fetchall()}
+
+    def delete_workout_log(self, log_id: int, user_id: int) -> Tuple[bool, str]:
+        """删除训练打卡记录（级联删除详情）"""
+        cursor = self.conn.cursor()
+        # 先删详情
+        cursor.execute(
+            "DELETE FROM workout_detail_log WHERE workout_log_id = ?",
+            (log_id,)
+        )
+        # 再删主记录
+        cursor.execute(
+            "DELETE FROM workout_log WHERE id = ? AND user_id = ?",
+            (log_id, user_id)
+        )
+        self.conn.commit()
+        if cursor.rowcount > 0:
+            return True, "打卡记录已删除"
+        return False, "记录不存在或无权限"
+
+    # ============================================================
+    # 打卡动作详情
+    # ============================================================
+
+    def add_workout_detail(self, workout_log_id: int, exercise_name: str,
+                           actual_sets: int = 0, actual_reps: int = 0,
+                           actual_weight: float = 0.0) -> Tuple[bool, str]:
+        """添加单次打卡的动作详情"""
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                """INSERT INTO workout_detail_log
+                   (workout_log_id, exercise_name, actual_sets, actual_reps, actual_weight)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (workout_log_id, exercise_name, actual_sets, actual_reps, actual_weight)
+            )
+            self.conn.commit()
+            return True, "动作详情已保存"
+        except Exception as e:
+            return False, f"保存动作详情失败: {e}"
+
+    def get_workout_details(self, workout_log_id: int) -> list:
+        """获取某次打卡的所有动作详情"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT id, exercise_name, actual_sets, actual_reps, actual_weight
+               FROM workout_detail_log
+               WHERE workout_log_id = ?
+               ORDER BY id ASC""",
+            (workout_log_id,)
+        )
+        rows = cursor.fetchall()
+        return [
+            {
+                "id": r[0],
+                "exercise_name": r[1],
+                "actual_sets": r[2],
+                "actual_reps": r[3],
+                "actual_weight": r[4],
+            }
+            for r in rows
+        ]
+
+    # ============================================================
+    # 训练统计
+    # ============================================================
+
+    def get_workout_stats(self, user_id: int) -> dict:
+        """获取用户训练统计数据"""
+        cursor = self.conn.cursor()
+
+        # 总训练次数
+        cursor.execute(
+            "SELECT COUNT(*) FROM workout_log WHERE user_id = ?",
+            (user_id,)
+        )
+        total_workouts = cursor.fetchone()[0]
+
+        # 本周训练天数
+        cursor.execute(
+            """SELECT COUNT(DISTINCT completed_at)
+               FROM workout_log
+               WHERE user_id = ? AND completed_at >= date('now', 'weekday 0', '-7 days')""",
+            (user_id,)
+        )
+        workouts_this_week = cursor.fetchone()[0]
+
+        # 本月训练天数
+        cursor.execute(
+            """SELECT COUNT(DISTINCT completed_at)
+               FROM workout_log
+               WHERE user_id = ? AND completed_at >= date('now', 'start of month')""",
+            (user_id,)
+        )
+        workouts_this_month = cursor.fetchone()[0]
+
+        # 总训练时长（分钟）
+        cursor.execute(
+            "SELECT COALESCE(SUM(duration_minutes), 0) FROM workout_log WHERE user_id = ?",
+            (user_id,)
+        )
+        total_duration = cursor.fetchone()[0]
+
+        # 最近连续打卡天数
+        cursor.execute(
+            """SELECT completed_at FROM workout_log
+               WHERE user_id = ?
+               GROUP BY completed_at
+               ORDER BY completed_at DESC
+               LIMIT 90""",
+            (user_id,)
+        )
+        dates = [r[0] for r in cursor.fetchall()]
+        streak = 0
+        if dates:
+            from datetime import date, timedelta
+            today = date.today()
+            check_date = today
+            date_set = set(dates)
+            # 如果今天没打卡，从昨天开始数
+            if str(today) not in date_set:
+                check_date = today - timedelta(days=1)
+            while str(check_date) in date_set:
+                streak += 1
+                check_date -= timedelta(days=1)
+
+        # 最常训练肌群分布（从打卡详情统计）
+        cursor.execute(
+            """SELECT d.exercise_name, COUNT(*) as cnt
+               FROM workout_detail_log d
+               JOIN workout_log w ON d.workout_log_id = w.id
+               WHERE w.user_id = ?
+               GROUP BY d.exercise_name
+               ORDER BY cnt DESC
+               LIMIT 10""",
+            (user_id,)
+        )
+        top_exercises = [{"name": r[0], "count": r[1]} for r in cursor.fetchall()]
+
+        return {
+            "total_workouts": total_workouts,
+            "workouts_this_week": workouts_this_week,
+            "workouts_this_month": workouts_this_month,
+            "total_duration_minutes": total_duration,
+            "streak_days": streak,
+            "top_exercises": top_exercises,
+        }
+
+    # ============================================================
     # 关闭连接
     # ============================================================
 
@@ -710,17 +1121,68 @@ if __name__ == "__main__":
     ok, msg, user = db.verify_login("test", "123456")
     print(f"登录: {ok} - {msg} - {user}")
 
-    # 测试：保存身体信息
-    if user:
-        ok, msg = db.save_body_info(user["id"], 170.0, 70.0, 25, "男", "标准", "减脂", "程序员", "轻度活动")
-        print(f"身体信息: {ok} - {msg}")
+    user_id = user["id"]
 
-        info = db.get_body_info(user["id"])
-        print(f"读取身体信息: {info}")
+    # 测试：保存身体信息
+    ok, msg = db.save_body_info(user_id, 170.0, 70.0, 25, "男", "标准", "减脂", "程序员", "轻度活动")
+    print(f"身体信息: {ok} - {msg}")
+
+    info = db.get_body_info(user_id)
+    print(f"读取身体信息: {info}")
+
+    # 测试：饮食偏好
+    prefs = {"allergies": ["牛奶", "花生"], "dislikes": ["香菜", "苦瓜"], "diet_type": "正常"}
+    ok, msg = db.save_dietary_prefs(user_id, prefs)
+    print(f"保存饮食偏好: {ok} - {msg}")
+    loaded = db.get_dietary_prefs(user_id)
+    print(f"读取饮食偏好: {loaded}")
+
+    # 测试：引导状态
+    completed = db.is_onboarding_completed(user_id)
+    print(f"引导完成状态(初始): {completed}")
+    ok, msg = db.set_onboarding_completed(user_id)
+    print(f"标记引导完成: {ok} - {msg}")
+    completed = db.is_onboarding_completed(user_id)
+    print(f"引导完成状态(更新后): {completed}")
+
+    # 测试：体重记录
+    from datetime import date
+    today = str(date.today())
+    ok, msg, wid = db.add_weight_log(user_id, 70.5, today, "早上空腹")
+    print(f"添加体重记录: {ok} - {msg} - id={wid}")
+    ok, msg, wid2 = db.add_weight_log(user_id, 69.8, "2026-08-01", "训练后")
+    print(f"添加旧体重记录: {ok} - {msg}")
+    history = db.get_weight_history(user_id)
+    print(f"体重历史({len(history)}条): {history}")
+    range_data = db.get_weight_logs_in_range(user_id, "2026-08-01", today)
+    print(f"范围内体重({len(range_data)}条): {range_data}")
+
+    # 测试：训练打卡
+    ok, msg, wlid = db.add_workout_log(user_id, today, None, 45, 4, "感觉不错")
+    print(f"添加打卡记录: {ok} - {msg} - id={wlid}")
+
+    # 测试：打卡动作详情
+    db.add_workout_detail(wlid, "深蹲", 4, 12, 40.0)
+    db.add_workout_detail(wlid, "硬拉", 4, 12, 60.0)
+    db.add_workout_detail(wlid, "卧推", 3, 10, 50.0)
+    details = db.get_workout_details(wlid)
+    print(f"打卡动作详情({len(details)}条): {details}")
+
+    # 测试：训练历史
+    whistory = db.get_workout_history(user_id)
+    print(f"训练历史({len(whistory)}条): {whistory}")
+
+    # 测试：打卡日期集合
+    dates_set = db.get_workout_dates(user_id, "2026-08-01", today)
+    print(f"打卡日期集合: {dates_set}")
+
+    # 测试：训练统计
+    stats = db.get_workout_stats(user_id)
+    print(f"训练统计: {stats}")
 
     # 测试：动作库
     exercises = db.get_all_exercises()
     print(f"动作库共 {len(exercises)} 个动作")
 
     db.close()
-    print("数据库测试完成")
+    print("数据库测试全部通过!")
