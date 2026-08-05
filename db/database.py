@@ -58,7 +58,7 @@ class Database:
         # 确保数据目录存在
         os.makedirs(DATA_DIR, exist_ok=True)
         self.db_path = db_path
-        self.conn = sqlite3.connect(db_path)
+        self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row  # 支持按列名访问
         self._create_tables()
         self._seed_exercises()
