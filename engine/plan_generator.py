@@ -240,7 +240,7 @@ class PlanGenerator:
 
     def generate_weekly_plan(self, body_info: Dict) -> Dict:
         """
-        根据身体信息生成一周训练计划
+        根据身体信息生成 4 周训练计划（每周递进微调）
         body_info: {height, weight, age, gender, occupation, activity_level, deficit_level, goal}
         """
         height = body_info.get("height", 170)
@@ -267,11 +267,19 @@ class PlanGenerator:
         # 根据活动量和体重确定训练方案强度（入门/初级/进阶，与热量档位不同）
         training_intensity = self._determine_intensity(activity, bmi["value"])
 
-        # 生成每日计划（传入目标）
-        days = self._build_daily_plans(training_intensity, goal)
+        # 生成 1 周基础模板
+        base_week = self._build_daily_plans(training_intensity, goal)
+
+        # 扩展为 4 周递进计划
+        all_days = self._expand_to_4_weeks(base_week, goal, training_intensity)
 
         # 目标中文描述
         goal_labels = {"减脂": "减脂塑形", "增肌": "增肌增重", "维持": "维持体型"}
+
+        # 计算 4 周日历期间（从当前周一开始）
+        today = datetime.now().date()
+        monday = today - timedelta(days=today.weekday())
+        end_sunday = monday + timedelta(days=27)
 
         # 组装完整计划
         start_date = datetime.now()
@@ -287,9 +295,11 @@ class PlanGenerator:
                 "training_intensity": training_intensity,
                 "calorie_intensity": cal_intensity,
                 "duration_weeks": 4,
+                "calendar_start": monday.isoformat(),
+                "calendar_end": end_sunday.isoformat(),
                 "note": self._get_goal_note(goal),
             },
-            "weekly_schedule": days,
+            "weekly_schedule": all_days,
             "daily_reminder": self._get_daily_reminder(goal),
         }
 
@@ -330,6 +340,104 @@ class PlanGenerator:
         for i, day in enumerate(schedule):
             day["weekday"] = weekdays[i]
         return schedule
+
+    def _expand_to_4_weeks(self, base_week: List[Dict], goal: str,
+                           intensity: str) -> List[Dict]:
+        """将 1 周基础模板扩展为 4 周递进计划，每周微调
+
+        递进策略：
+        - 第 1 周：基础模板（适应期）
+        - 第 2 周：力量日 +1 组/动作，有氧时长 +15-20%
+        - 第 3 周：强调大重量低次数（组数不变，次数降低 2-4），有氧加间歇冲刺
+        - 第 4 周：轻度减载（恢复到第 1-2 周水平），强调恢复与拉伸
+        """
+        import re
+
+        weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        # 每周的状态描述
+        week_notes = {
+            1: "适应期 — 熟悉动作模式，建立训练习惯",
+            2: "进阶期 — 增加训练容量，挑战更多组数",
+            3: "冲刺期 — 加大负重强度，突破舒适区",
+            4: "恢复周 — 适度减载，巩固成果，主动恢复",
+        }
+
+        def _parse_sets(value):
+            """兼容 int 和 'X 组' 字符串"""
+            if isinstance(value, int):
+                return value
+            if isinstance(value, str):
+                digits = re.findall(r'\d+', value)
+                if digits:
+                    return int(digits[0])
+            return 3
+
+        all_days = []
+        for week_num in range(1, 5):
+            for i, day in enumerate(base_week):
+                cloned = json.loads(json.dumps(day))
+                # 标记所属周
+                cloned["week"] = week_num
+                cloned["week_note"] = week_notes.get(week_num, "")
+
+                # 仅对力量和有氧日做递进
+                tag = cloned.get("tag", "")
+                exercises = cloned.get("exercises", [])
+                is_rest = (tag == "休息" or tag == "休息+柔韧")
+
+                if not is_rest and exercises:
+                    if week_num == 2:
+                        # 力量日：每个动作加 1 组
+                        for ex in exercises:
+                            sets_num = _parse_sets(ex.get("sets", 3))
+                            ex["sets"] = f"{sets_num + 1} 组"
+
+                            # 有氧类动作时长 +20%
+                            reps_str = ex.get("reps", "")
+                            if "分钟" in reps_str:
+                                digits = re.findall(r'\d+', reps_str)
+                                if digits:
+                                    mins = int(digits[0])
+                                    ex["reps"] = f"{mins + max(5, mins // 5)} 分钟"
+                        cloned["note"] = (cloned.get("note", "").rstrip()
+                                          + " | 本周加量，挑战自己！")
+
+                    elif week_num == 3:
+                        # 力量日：降低次数（模拟加重），组数不变
+                        for ex in exercises:
+                            reps_str = ex.get("reps", "")
+                            if "分钟" in reps_str:
+                                # 有氧加高强度间歇
+                                digits = re.findall(r'\d+', reps_str)
+                                if digits:
+                                    mins = int(digits[0])
+                                    ex["reps"] = f"{mins + 5} 分钟（含间歇冲刺）"
+                            else:
+                                # 力量动作，降低 reps 范围
+                                m = re.findall(r'\d+', reps_str)
+                                if m:
+                                    ex["reps"] = f"{max(6, int(m[0]) - 2)}-{max(8, int(m[-1]) - 2)} 次"
+                                else:
+                                    ex["reps"] = f"{reps_str}（加重）"
+                        cloned["note"] = (cloned.get("note", "").rstrip()
+                                          + " | 本周冲刺，推高强度！")
+
+                    elif week_num == 4:
+                        # 恢复周：强度恢复到第 1-2 周水平
+                        for ex in exercises:
+                            base_sets = _parse_sets(ex.get("sets", 3))
+                            # 比基础多 0-1 组即可（基础 sets + 1，但不超过基础）
+                            ex["sets"] = f"{max(2, base_sets)} 组"
+                        cloned["note"] = (cloned.get("note", "").rstrip()
+                                          + " | 恢复周，感受身体变化")
+
+                # 设置星期名称（第 1 周的模板已设置；后续周复用）
+                cloned["weekday"] = weekdays[i]
+                cloned["day_index"] = (week_num - 1) * 7 + i
+
+                all_days.append(cloned)
+
+        return all_days
 
     def _fat_loss_templates(self) -> Dict[str, List[Dict]]:
         """减脂训练模板（现行逻辑）"""

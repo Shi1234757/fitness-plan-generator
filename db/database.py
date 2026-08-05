@@ -559,8 +559,8 @@ class Database:
     # 训练计划操作
     # ============================================================
 
-    def save_plan(self, user_id: int, plan_data: str) -> tuple[bool, str]:
-        """保存训练计划（清空旧记录，仅保留最新版本）"""
+    def save_plan(self, user_id: int, plan_data: str) -> tuple[bool, str, int]:
+        """保存训练计划（清空旧记录，仅保留最新版本）。返回 (success, message, plan_id)"""
         try:
             cursor = self.conn.cursor()
             # 删除该用户所有旧计划，确保仅保留最新版本
@@ -571,9 +571,9 @@ class Database:
                 (user_id, plan_data, now)
             )
             self.conn.commit()
-            return True, "计划保存成功"
+            return True, "计划保存成功", cursor.lastrowid
         except Exception as e:
-            return False, f"保存失败：{e}"
+            return False, f"保存失败：{e}", 0
 
     def get_user_plans(self, user_id: int) -> list[dict]:
         """获取用户所有历史计划，按时间倒序"""
@@ -969,6 +969,100 @@ class Database:
         if cursor.rowcount > 0:
             return True, "打卡记录已删除"
         return False, "记录不存在或无权限"
+
+    def toggle_workout_checkin(self, user_id: int, plan_id: int,
+                                date_str: str, duration_minutes: int = 0) -> Tuple[bool, str, bool]:
+        """切换训练打卡状态：如已有记录则删除，无记录则新建。
+        返回 (success, message, is_checked_in)"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT id FROM workout_log
+               WHERE user_id = ? AND plan_id = ? AND completed_at = ?""",
+            (user_id, plan_id, date_str)
+        )
+        existing = cursor.fetchone()
+        if existing:
+            log_id = existing[0]
+            cursor.execute(
+                "DELETE FROM workout_detail_log WHERE workout_log_id = ?", (log_id,)
+            )
+            cursor.execute(
+                "DELETE FROM workout_log WHERE id = ?", (log_id,)
+            )
+            self.conn.commit()
+            return True, "已取消打卡", False
+        else:
+            try:
+                cursor.execute(
+                    """INSERT INTO workout_log
+                       (user_id, plan_id, completed_at, duration_minutes, feeling, note)
+                       VALUES (?, ?, ?, ?, 3, '')""",
+                    (user_id, plan_id, date_str, duration_minutes)
+                )
+                self.conn.commit()
+                return True, "打卡成功", True
+            except Exception as e:
+                return False, f"打卡失败: {e}", False
+
+    def get_checkin_streak(self, user_id: int) -> int:
+        """计算用户连续打卡天数（从今天往前数，含今天）。
+        返回连续天数（0 表示今天未打卡）。"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT completed_at FROM workout_log
+               WHERE user_id = ?
+               ORDER BY completed_at DESC""",
+            (user_id,)
+        )
+        rows = cursor.fetchall()
+        if not rows:
+            return 0
+
+        from datetime import date, timedelta
+        today = date.today()
+
+        # 检查今天是否已打卡
+        today_str = today.isoformat()
+        today_checked = any(r[0] == today_str for r in rows)
+
+        if not today_checked:
+            # 如果昨天没打卡，streak 归零
+            yesterday_str = (today - timedelta(days=1)).isoformat()
+            if not any(r[0] == yesterday_str for r in rows):
+                return 0
+            # 从昨天开始计数
+            check_date = today - timedelta(days=1)
+        else:
+            check_date = today
+
+        streak = 0
+        # 把所有日期转为 set 加速查找
+        date_set = {r[0] for r in rows}
+        while check_date.isoformat() in date_set:
+            streak += 1
+            check_date -= timedelta(days=1)
+
+        return streak
+
+    def get_checkin_dates_range(self, user_id: int, start_date: str,
+                                 end_date: str) -> set:
+        """获取指定日期范围内已打卡的日期集合"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT completed_at FROM workout_log
+               WHERE user_id = ? AND completed_at >= ? AND completed_at <= ?""",
+            (user_id, start_date, end_date)
+        )
+        return {r[0] for r in cursor.fetchall()}
+
+    def get_all_time_checkin_count(self, user_id: int) -> int:
+        """累计总打卡次数"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT COUNT(*) FROM workout_log WHERE user_id = ?",
+            (user_id,)
+        )
+        return cursor.fetchone()[0]
 
     # ============================================================
     # 打卡动作详情

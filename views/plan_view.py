@@ -9,6 +9,7 @@ import os
 import sys
 import json
 import webbrowser
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import Colors, Fonts, PADDING_LARGE, PADDING_MEDIUM, PADDING_SMALL
@@ -20,14 +21,19 @@ from views.scrolled_frame import ScrolledFrame
 class PlanView:
     """训练计划页面"""
 
+    # 星期索引 -> 中文星期名
+    WEEKDAY_NAMES = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+
     def __init__(self, parent: tk.Frame, auth_manager):
         self.parent = parent
         self.auth = auth_manager
         self.generator = PlanGenerator()
         self.exporter = Exporter()
         self.current_plan = None
+        self.current_plan_id = None
         self._diet_view = None  # 饮食页面引用，用于联动生成
         self._exercise_video_map = {}  # 动作名 -> 视频链接
+        self._checked_dates = set()  # 当前周已打卡的日期集合
 
         self.frame = tk.Frame(parent, bg=Colors.BG_MAIN)
         self._build_ui()
@@ -146,47 +152,190 @@ class PlanView:
         self.status_label.config(text="正在生成计划...", fg=Colors.GOLD_PRIMARY)
         self.frame.update_idletasks()
 
-        # 调用引擎生成
-        body_data = {
-            "height": info["height"],
-            "weight": info["weight"],
-            "age": info["age"],
-            "gender": info.get("gender", "男"),
-            "goal": info.get("goal", "减脂"),
-            "deficit_level": info.get("deficit_level", "标准"),
-            "intensity_level": info.get("intensity_level", info.get("deficit_level", "标准")),
-            "occupation": info["occupation"] or "",
-            "activity_level": info["activity_level"] or "轻度活动",
-        }
+        try:
+            # 调用引擎生成
+            body_data = {
+                "height": info["height"],
+                "weight": info["weight"],
+                "age": info["age"],
+                "gender": info.get("gender", "男"),
+                "goal": info.get("goal", "减脂"),
+                "deficit_level": info.get("deficit_level", "标准"),
+                "intensity_level": info.get("intensity_level", info.get("deficit_level", "标准")),
+                "occupation": info["occupation"] or "",
+                "activity_level": info["activity_level"] or "轻度活动",
+            }
 
-        # 从数据库动作库加载动作池，确保计划中的动作均可查询
-        db_exercises = self.auth.db.get_exercises_for_plan()
-        self.generator.set_exercise_library(db_exercises)
+            # 从数据库动作库加载动作池，确保计划中的动作均可查询
+            db_exercises = self.auth.db.get_exercises_for_plan()
+            self.generator.set_exercise_library(db_exercises)
 
-        plan = self.generator.generate_weekly_plan(body_data)
-        self.current_plan = plan
-        self.export_btn.config(state="normal")
+            plan = self.generator.generate_weekly_plan(body_data)
+            self.current_plan = plan
+            self.export_btn.config(state="normal")
 
-        # 保存到数据库
-        plan_json = self.generator.to_json(plan)
-        self.auth.db.save_plan(user_id, plan_json)
+            # 保存到数据库
+            plan_json = self.generator.to_json(plan)
+            ok, _, plan_id = self.auth.db.save_plan(user_id, plan_json)
+            self.current_plan_id = plan_id
 
-        self.generate_btn.config(state="normal")
-        self.status_label.config(text="计划已生成并保存", fg=Colors.SUCCESS)
-        self._render_plan(plan)
-        return True
+            self.status_label.config(text="计划已生成并保存", fg=Colors.SUCCESS)
+            self._load_checkin_status()
+            self._render_plan(plan)
+            return True
+        except Exception as e:
+            self.generate_btn.config(state="normal")
+            self.status_label.config(text=f"生成失败：{e}", fg=Colors.ERROR)
+            messagebox.showerror("生成失败", f"无法生成训练计划：\n\n{e}")
+            return False
+
+    # ============================================================
+    # 打卡系统
+    # ============================================================
+
+    # 连续打卡称号表
+    _STREAK_TITLES = [
+        (0, "今日尚未打卡"),
+        (1, "第一天，好的开始！"),
+        (2, "渐入佳境"),
+        (4, "自律达人"),
+        (7, "一周全勤！"),
+        (14, "钢铁意志"),
+        (21, "传奇之路"),
+        (28, "永不放弃的战士"),
+    ]
+
+    # 打卡激励文案池
+    _MOTIVATION_MSGS = [
+        "太棒了！今天又坚持了！",
+        "每一次打卡，都是对自己的承诺！",
+        "你比昨天更强大！",
+        "自律给我自由！",
+        "今天的汗水是明天的勋章！",
+        "继续加油，改变正在发生！",
+        "不积跬步无以至千里！",
+        "你正在创造更好的自己！",
+        "放弃不难，但坚持一定很酷！",
+        "今天的努力，明天看得见！",
+    ]
+
+    @staticmethod
+    def _get_calendar_dates() -> list:
+        """返回从本周一开始的 28 天日期列表（4 周）"""
+        today = datetime.now().date()
+        monday = today - timedelta(days=today.weekday())
+        return [(monday + timedelta(days=i)).isoformat() for i in range(28)]
+
+    @staticmethod
+    def _get_streak_title(streak: int) -> str:
+        """根据连续天数返回称号"""
+        title = "今日尚未打卡"
+        for threshold, t in PlanView._STREAK_TITLES:
+            if streak >= threshold:
+                title = t
+        return title
+
+    @staticmethod
+    def _is_today(date_str: str) -> bool:
+        return date_str == datetime.now().date().isoformat()
+
+    def _load_checkin_status(self):
+        """加载 4 周内已打卡的日期集合"""
+        user_id = self.auth.get_current_user_id()
+        if not user_id:
+            self._checked_dates = set()
+            return
+        dates = self._get_calendar_dates()
+        self._checked_dates = self.auth.db.get_checkin_dates_range(
+            user_id, dates[0], dates[-1]
+        )
+
+    def _toggle_checkin(self, day_index: int, date_str: str):
+        """切换某天的打卡状态（取消打卡需二次确认）"""
+        if not self.current_plan_id:
+            messagebox.showwarning("提示", "请先生成训练计划")
+            return
+
+        # 取消打卡前二次确认，防止误触
+        is_cancelling = date_str in self._checked_dates
+        if is_cancelling:
+            try:
+                date_obj = datetime.strptime(date_str, "%Y-%m-%d").date()
+                date_display = f"{date_obj.month}月{date_obj.day}日"
+            except ValueError:
+                date_display = date_str
+            confirm = messagebox.askyesno(
+                "取消打卡",
+                f"确定要取消 {date_display} 的打卡记录吗？\n\n取消后连续打卡天数可能会中断。",
+                icon="warning",
+            )
+            if not confirm:
+                return
+
+        user_id = self.auth.get_current_user_id()
+        schedule = self.current_plan.get("weekly_schedule", [])
+        duration = 0
+        if day_index < len(schedule):
+            dur_text = schedule[day_index].get("duration", "0分钟")
+            try:
+                duration = int("".join(c for c in dur_text if c.isdigit()))
+            except ValueError:
+                duration = 0
+
+        ok, msg, checked_in = self.auth.db.toggle_workout_checkin(
+            user_id, self.current_plan_id, date_str, duration
+        )
+        if ok:
+            if checked_in:
+                self._checked_dates.add(date_str)
+            else:
+                self._checked_dates.discard(date_str)
+            self.status_label.config(text=msg, fg=Colors.SUCCESS)
+            # 重新渲染以刷新日历和打卡状态
+            self._render_plan(self.current_plan)
+            # 打卡成功后弹出激励弹窗
+            if checked_in:
+                self.frame.after(150, self._show_motivation_popup)
+        else:
+            messagebox.showerror("错误", msg)
+
+    def _show_motivation_popup(self):
+        """每日打卡激励弹窗"""
+        import random
+        user_id = self.auth.get_current_user_id()
+        streak = self.auth.db.get_checkin_streak(user_id)
+        total = self.auth.db.get_all_time_checkin_count(user_id)
+        title = self._get_streak_title(streak)
+
+        msg = random.choice(self._MOTIVATION_MSGS)
+        full_msg = (
+            f"{msg}\n\n"
+            f"连续打卡：{streak} 天 | 称号：{title}\n"
+            f"累计打卡：{total} 次"
+        )
+        messagebox.showinfo("打卡成功！", full_msg)
+
+    # ============================================================
+    # 计划渲染
+    # ============================================================
 
     def _render_plan(self, plan):
-        """渲染计划内容"""
+        """渲染计划内容：连续打卡条 → 4周日历 → 身体指标 → 每日卡片 → 提醒"""
         # 清空旧内容
         for widget in self.plan_area.winfo_children():
             widget.destroy()
 
         overview = plan["overview"]
 
-        # 身体指标概览卡片
+        # 1. 连续打卡条
+        self._render_streak_bar()
+
+        # 2. 4 周日历网格
+        self._render_calendar_grid(plan)
+
+        # 3. 身体指标概览卡片
         stats_card = tk.Frame(self.plan_area, bg=Colors.BG_SECONDARY)
-        stats_card.pack(fill="x", pady=(0, 15))
+        stats_card.pack(fill="x", pady=(15, 15))
 
         stats = [
             ("训练目标", overview.get("goal_label", "减脂塑形")),
@@ -229,13 +378,17 @@ class PlanView:
                  fg=Colors.TEXT_SECONDARY, bg=Colors.BG_SECONDARY,
                  anchor="w", justify="left").pack(fill="x", pady=(8, 0))
 
-        # 每日计划
+        # 4. 每日计划详情卡片
         self._build_exercise_video_map(plan)
         schedule = plan["weekly_schedule"]
-        for day in schedule:
-            self._render_day_card(day)
+        cal_dates = self._get_calendar_dates()
+        for i, day in enumerate(schedule):
+            date_str = cal_dates[i] if i < len(cal_dates) else None
+            is_checked = date_str in self._checked_dates if date_str else False
+            is_today = self._is_today(date_str) if date_str else False
+            self._render_day_card(day, i, date_str, is_checked, is_today)
 
-        # 每日提醒
+        # 5. 每日提醒
         reminder_card = tk.Frame(self.plan_area, bg=Colors.BG_SECONDARY)
         reminder_card.pack(fill="x", pady=(10, 5))
 
@@ -253,6 +406,191 @@ class PlanView:
 
         # 为新渲染的内容递归绑定滚轮事件
         self.scrolled.bind_all_mousewheel()
+
+    def _render_streak_bar(self):
+        """渲染连续打卡状态条"""
+        user_id = self.auth.get_current_user_id()
+        if not user_id:
+            return
+
+        streak = self.auth.db.get_checkin_streak(user_id)
+        total = self.auth.db.get_all_time_checkin_count(user_id)
+        title = self._get_streak_title(streak)
+
+        # 计算 28 天完成率
+        checked_count = len(self._checked_dates)
+        total_days = 28
+        rate = int(checked_count / total_days * 100)
+
+        bar_frame = tk.Frame(self.plan_area, bg=Colors.BG_SECONDARY)
+        bar_frame.pack(fill="x", pady=(0, 10))
+
+        inner = tk.Frame(bar_frame, bg=Colors.BG_SECONDARY)
+        inner.pack(fill="x", padx=PADDING_LARGE, pady=PADDING_MEDIUM)
+
+        # 连续打卡天数（大字）
+        count_frame = tk.Frame(inner, bg=Colors.BG_SECONDARY)
+        count_frame.pack(side="left")
+
+        tk.Label(count_frame, text=str(streak),
+                 font=("Microsoft YaHei", 32, "bold"),
+                 fg=Colors.GOLD_PRIMARY, bg=Colors.BG_SECONDARY).pack(side="left")
+        tk.Label(count_frame, text=" 天连续打卡",
+                 font=Fonts.BODY_BOLD,
+                 fg=Colors.TEXT_PRIMARY, bg=Colors.BG_SECONDARY).pack(side="left", pady=(8, 0))
+
+        # 称号
+        title_bg = Colors.GOLD_PRIMARY if streak >= 7 else Colors.BG_TERTIARY
+        title_fg = Colors.BG_MAIN if streak >= 7 else Colors.GOLD_PRIMARY
+        tk.Label(inner, text=f" {title} ", font=Fonts.SMALL,
+                 fg=title_fg, bg=title_bg, padx=10, pady=3).pack(side="left", padx=(20, 0))
+
+        # 右侧统计
+        right_frame = tk.Frame(inner, bg=Colors.BG_SECONDARY)
+        right_frame.pack(side="right")
+
+        tk.Label(right_frame, text=f"累计打卡 {total} 次",
+                 font=Fonts.SMALL, fg=Colors.TEXT_SECONDARY,
+                 bg=Colors.BG_SECONDARY).pack(side="left")
+
+        tk.Label(right_frame, text=f" | 四周完成率 {rate}%",
+                 font=Fonts.SMALL, fg=Colors.GOLD_PRIMARY,
+                 bg=Colors.BG_SECONDARY).pack(side="left", padx=(6, 0))
+
+    def _render_calendar_grid(self, plan):
+        """渲染 7 列 × 4 行的 4 周日历网格"""
+        schedule = plan.get("weekly_schedule", [])
+        dates = self._get_calendar_dates()
+        today_str = datetime.now().date().isoformat()
+
+        # 训练类型 → 颜色映射
+        tag_colors = {
+            "力量": "#FF8C00",
+            "有氧": "#4CAF50",
+            "力量+有氧": Colors.GOLD_PRIMARY,
+            "休息": "#555555",
+            "休息+柔韧": "#7B68EE",
+        }
+
+        # 周标签
+        week_labels = ["第 1 周 适应期", "第 2 周 进阶期",
+                       "第 3 周 冲刺期", "第 4 周 恢复周"]
+
+        # 日历容器
+        cal_container = tk.Frame(self.plan_area, bg=Colors.BG_MAIN)
+        cal_container.pack(fill="x", pady=(0, 5))
+
+        tk.Label(cal_container, text="四 周 训 练 日 历",
+                 font=Fonts.TITLE_CARD, fg=Colors.GOLD_PRIMARY,
+                 bg=Colors.BG_MAIN).pack(anchor="w", pady=(0, 8))
+
+        # 星期表头
+        header_row = tk.Frame(cal_container, bg=Colors.BG_MAIN)
+        header_row.pack(fill="x")
+
+        header_width = 130
+        # 第一列：周标签
+        tk.Frame(header_row, width=70, bg=Colors.BG_MAIN).pack(side="left")
+
+        for d in ["一", "二", "三", "四", "五", "六", "日"]:
+            hdr = tk.Frame(header_row, width=header_width, height=28, bg=Colors.BG_TERTIARY)
+            hdr.pack(side="left", padx=1, pady=1)
+            hdr.pack_propagate(False)
+            tk.Label(hdr, text=f"周{d}", font=Fonts.SMALL,
+                     fg=Colors.TEXT_SECONDARY, bg=Colors.BG_TERTIARY).pack(expand=True)
+
+        # 4 行周数据
+        for week_num in range(4):
+            week_row = tk.Frame(cal_container, bg=Colors.BG_MAIN)
+            week_row.pack(fill="x")
+
+            # 周标签（第一列）
+            week_label = tk.Frame(week_row, width=70, height=60, bg=Colors.BG_SECONDARY)
+            week_label.pack(side="left", padx=(0, 1), pady=1)
+            week_label.pack_propagate(False)
+            tk.Label(week_label, text=week_labels[week_num],
+                     font=("Microsoft YaHei", 9),
+                     fg=Colors.GOLD_PRIMARY, bg=Colors.BG_SECONDARY,
+                     wraplength=65, justify="center").pack(expand=True)
+
+            # 7 天格子
+            for day_col in range(7):
+                day_index = week_num * 7 + day_col
+                date_str = dates[day_index] if day_index < len(dates) else ""
+
+                is_checked = date_str in self._checked_dates
+                is_today = date_str == today_str
+
+                # 获取当天计划数据
+                day_data = schedule[day_index] if day_index < len(schedule) else {}
+                tag = day_data.get("tag", "—")
+                short_tag = {"力量": "力量", "有氧": "有氧",
+                             "力量+有氧": "力+氧", "休息+柔韧": "柔韧",
+                             "休息": "休息"}.get(tag, "—")
+
+                # 格子背景色
+                if is_checked:
+                    cell_bg = "#2D3A1F"  # 深绿色
+                else:
+                    cell_bg = Colors.BG_SECONDARY
+
+                # 格子边框色
+                if is_today:
+                    border_color = Colors.GOLD_PRIMARY
+                    border_width = 2
+                elif is_checked:
+                    border_color = "#3D8B40"
+                    border_width = 1
+                else:
+                    border_color = Colors.BG_TERTIARY
+                    border_width = 1
+
+                cell = tk.Frame(week_row, width=header_width, height=60,
+                                bg=cell_bg, highlightbackground=border_color,
+                                highlightthickness=border_width)
+                cell.pack(side="left", padx=1, pady=1)
+                cell.pack_propagate(False)
+
+                # 日期数字
+                try:
+                    date_obj = datetime.strptime(date_str, "%Y-%m-%d").date()
+                    date_display = f"{date_obj.month}/{date_obj.day}"
+                except (ValueError, TypeError):
+                    date_display = "—"
+
+                date_label = tk.Label(cell, text=date_display,
+                                      font=("Microsoft YaHei", 11, "bold"),
+                                      fg=Colors.TEXT_PRIMARY if not is_today else Colors.GOLD_PRIMARY,
+                                      bg=cell_bg, anchor="nw")
+                date_label.place(x=4, y=2)
+
+                # 已打卡 ✓
+                if is_checked:
+                    tk.Label(cell, text="✓", font=("Microsoft YaHei", 14, "bold"),
+                             fg=Colors.SUCCESS, bg=cell_bg).place(relx=0.95, y=2, anchor="ne")
+
+                # 训练类型标签
+                tag_color = tag_colors.get(tag, "#555555")
+                tag_lbl = tk.Label(cell, text=short_tag,
+                                   font=("Microsoft YaHei", 8),
+                                   fg="#FFFFFF", bg=tag_color,
+                                   padx=4, pady=1)
+                tag_lbl.place(x=4, rely=0.95, anchor="sw")
+
+                # 点击区域内用透明按钮绑定打卡事件
+                click_btn = tk.Button(
+                    cell, text="",
+                    font=("Microsoft YaHei", 1),
+                    bg=cell_bg, activebackground=cell_bg,
+                    relief="flat", bd=0, cursor="hand2",
+                    command=lambda i=day_index, d=date_str: self._toggle_checkin(i, d),
+                )
+                click_btn.place(relwidth=1, relheight=1)
+
+                # 今天标记
+                if is_today:
+                    tk.Label(cell, text="今天", font=("Microsoft YaHei", 7),
+                             fg=Colors.GOLD_PRIMARY, bg=cell_bg).place(relx=0.95, rely=0.95, anchor="se")
 
     def _build_exercise_video_map(self, plan):
         """根据计划数据建立动作名到视频链接的映射；缺失时尝试从动作库补齐。"""
@@ -290,21 +628,35 @@ class PlanView:
         except Exception as e:
             messagebox.showerror("打开失败", f"无法打开教学视频：{e}")
 
-    def _render_day_card(self, day):
-        """渲染单日卡片"""
-        card = tk.Frame(self.plan_area, bg=Colors.BG_SECONDARY)
+    def _render_day_card(self, day, day_index=0, date_str=None,
+                          is_checked=False, is_today=False):
+        """渲染单日卡片（含打卡功能）"""
+        checked_bg = "#2D3A1F" if is_checked else Colors.BG_SECONDARY
+        card = tk.Frame(self.plan_area, bg=checked_bg)
         card.pack(fill="x", pady=(0, 8))
 
-        inner = tk.Frame(card, bg=Colors.BG_SECONDARY)
+        inner = tk.Frame(card, bg=checked_bg)
         inner.pack(fill="x", padx=PADDING_LARGE, pady=PADDING_MEDIUM)
 
-        # 顶部：星期 + 标题 + 类型标签
-        header = tk.Frame(inner, bg=Colors.BG_SECONDARY)
+        # 顶部：打卡状态图标 + 星期 + 标题 + 类型标签
+        header = tk.Frame(inner, bg=checked_bg)
         header.pack(fill="x")
 
-        tk.Label(header, text=f"[{day['weekday']}]  {day['title']}",
+        # 打卡状态图标
+        if is_checked:
+            check_label = tk.Label(
+                header, text="✓", font=("Microsoft YaHei", 18, "bold"),
+                fg=Colors.SUCCESS, bg=checked_bg,
+            )
+            check_label.pack(side="left", padx=(0, 6))
+
+        weekday_text = f"[{day['weekday']}]"
+        if is_today:
+            weekday_text += "  今天"
+
+        tk.Label(header, text=f"{weekday_text}  {day['title']}",
                  font=Fonts.TITLE_CARD, fg=Colors.GOLD_PRIMARY,
-                 bg=Colors.BG_SECONDARY).pack(side="left")
+                 bg=checked_bg).pack(side="left")
 
         tag_bg = {
             "力量": Colors.GOLD_ACTIVE,
@@ -318,13 +670,42 @@ class PlanView:
                  fg=Colors.BG_MAIN, bg=tag_bg, padx=6, pady=1).pack(side="left", padx=(10, 0))
 
         tk.Label(header, text=f"  约 {day['duration']}", font=Fonts.SMALL,
-                 fg=Colors.TEXT_SECONDARY, bg=Colors.BG_SECONDARY).pack(side="left")
+                 fg=Colors.TEXT_SECONDARY, bg=checked_bg).pack(side="left")
+
+        # 打卡按钮
+        if date_str:
+            btn_frame = tk.Frame(header, bg=checked_bg)
+            btn_frame.pack(side="right")
+
+            if is_checked:
+                bg_col, fg_col, text_btn = Colors.SUCCESS, Colors.BG_MAIN, "✓ 已打卡"
+                hover_col = "#3D8B40"
+            else:
+                bg_col, fg_col, text_btn = Colors.GOLD_PRIMARY, Colors.BG_MAIN, "立 即 打 卡"
+                hover_col = Colors.GOLD_HOVER
+
+            checkin_btn = tk.Button(
+                btn_frame,
+                text=text_btn,
+                font=Fonts.SMALL,
+                fg=fg_col,
+                bg=bg_col,
+                activeforeground=fg_col,
+                activebackground=hover_col,
+                relief="flat",
+                cursor="hand2",
+                padx=12,
+                pady=4,
+                bd=0,
+                command=lambda i=day_index, d=date_str: self._toggle_checkin(i, d),
+            )
+            checkin_btn.pack(side="right")
 
         # 热身
         warmup_text = day.get("warmup", "")
         if warmup_text:
             tk.Label(inner, text=f"热身：{warmup_text}", font=Fonts.SMALL,
-                     fg=Colors.TEXT_SECONDARY, bg=Colors.BG_SECONDARY,
+                     fg=Colors.TEXT_SECONDARY, bg=checked_bg,
                      anchor="w", justify="left").pack(fill="x", pady=(4, 4))
 
         # 训练动作
@@ -368,7 +749,7 @@ class PlanView:
         note_text = day.get("note", "")
         if note_text:
             tk.Label(inner, text=f"备注：{note_text}", font=Fonts.SMALL,
-                     fg=Colors.TEXT_SECONDARY, bg=Colors.BG_SECONDARY,
+                     fg=Colors.TEXT_SECONDARY, bg=checked_bg,
                      anchor="w", justify="left").pack(fill="x", pady=(4, 0))
 
     def _show_placeholder(self, msg, color=Colors.TEXT_SECONDARY):
@@ -394,8 +775,31 @@ class PlanView:
         latest = self.auth.db.get_latest_plan(user_id)
         if latest:
             self.current_plan = self.generator.from_json(latest["plan_data"])
+            self.current_plan_id = latest["id"]
+
+            # 向后兼容：旧版 7 天计划自动扩展为 4 周
+            schedule = self.current_plan.get("weekly_schedule", [])
+            if len(schedule) == 7:
+                detail_goal = self.current_plan.get("overview", {}).get("goal", "减脂")
+                intensity = (self.current_plan.get("overview", {})
+                             .get("training_intensity", "入门"))
+                all_days = self.generator._expand_to_4_weeks(schedule, detail_goal, intensity)
+                self.current_plan["weekly_schedule"] = all_days
+                # 补充日历日期范围
+                overview = self.current_plan.get("overview", {})
+                if "calendar_start" not in overview:
+                    today = datetime.now().date()
+                    monday = today - timedelta(days=today.weekday())
+                    end_sunday = monday + timedelta(days=27)
+                    overview["calendar_start"] = monday.isoformat()
+                    overview["calendar_end"] = end_sunday.isoformat()
+                # 自动保存到数据库
+                plan_json = self.generator.to_json(self.current_plan)
+                self.auth.db.save_plan(user_id, plan_json)
+
             self.export_btn.config(state="normal")
             self.status_label.config(text=f"最近计划: {latest['created_at']}", fg=Colors.TEXT_SECONDARY)
+            self._load_checkin_status()
             self._render_plan(self.current_plan)
         else:
             self._show_placeholder("尚未生成训练计划，点击上方按钮生成你的第一份计划！")
