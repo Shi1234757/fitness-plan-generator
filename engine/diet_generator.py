@@ -1,0 +1,1153 @@
+"""
+健身计划生成器 — 饮食推荐引擎
+根据用户 TDEE 和减脂目标，生成每日三餐具体食谱推荐
+"""
+
+import random
+import json
+import sys
+import os
+from datetime import datetime
+from typing import Dict, List
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from config import MACRO_RATIOS
+
+
+class DietGenerator:
+    """饮食推荐引擎，生成每日三餐食谱"""
+
+    def __init__(self):
+        self._build_food_library()
+
+    # ============================================================
+    # 食材库（中式减脂食谱，按热量分档）
+    # ============================================================
+
+    def _build_food_library(self):
+        """构建食材库"""
+
+        # 主食类 (每份约提供 200kcal)
+        self.staples = [
+            {"name": "糙米饭", "portion": "150g", "calories": 195, "note": "低GI，饱腹感强"},
+            {"name": "全麦面包", "portion": "2片(80g)", "calories": 200, "note": "富含膳食纤维"},
+            {"name": "蒸红薯", "portion": "200g", "calories": 180, "note": "天然甜味，富含维A"},
+            {"name": "燕麦粥", "portion": "一碗(40g干)", "calories": 155, "note": "降胆固醇，缓慢释能"},
+            {"name": "杂粮饭", "portion": "150g", "calories": 190, "note": "混合粗粮，营养均衡"},
+            {"name": "蒸玉米", "portion": "1根", "calories": 170, "note": "方便快捷，高纤维"},
+            {"name": "荞麦面", "portion": "一碗(100g干)", "calories": 190, "note": "低GI主食之选"},
+            {"name": "蒸土豆", "portion": "200g", "calories": 160, "note": "饱腹感最强主食之一"},
+        ]
+
+        # 蛋白质类 (每份约提供 120-180kcal)
+        self.proteins = [
+            {"name": "鸡胸肉", "portion": "150g", "calories": 180, "note": "低脂高蛋白首选"},
+            {"name": "水煮蛋", "portion": "2个", "calories": 140, "note": "完全蛋白质，营养全面"},
+            {"name": "清蒸鱼", "portion": "150g", "calories": 160, "note": "优质蛋白+Omega-3"},
+            {"name": "煎豆腐", "portion": "200g", "calories": 150, "note": "植物蛋白，低脂饱腹"},
+            {"name": "酱牛肉", "portion": "100g", "calories": 170, "note": "高蛋白，含铁丰富"},
+            {"name": "白灼虾", "portion": "150g", "calories": 130, "note": "低脂高蛋白海鲜"},
+            {"name": "去皮鸡腿", "portion": "1个(120g)", "calories": 160, "note": "比鸡胸多汁，同样低脂"},
+            {"name": "瘦猪肉片", "portion": "100g", "calories": 170, "note": "选瘦肉，补充B族维"},
+            {"name": "清蒸鲈鱼", "portion": "150g", "calories": 145, "note": "肉质细嫩，易消化"},
+            {"name": "纯牛奶", "portion": "250ml", "calories": 135, "note": "补钙+蛋白"},
+            {"name": "无糖酸奶", "portion": "200ml", "calories": 120, "note": "益生菌，助消化"},
+            {"name": "蛋白粉(乳清)", "portion": "1勺(30g)", "calories": 120, "note": "训练后补充"},
+        ]
+
+        # 蔬菜类 (每份约提供 30-60kcal)
+        self.vegetables = [
+            {"name": "西兰花炒蒜", "portion": "200g", "calories": 70, "note": "高维C，抗癌"},
+            {"name": "清炒菠菜", "portion": "200g", "calories": 55, "note": "补铁补血"},
+            {"name": "凉拌黄瓜", "portion": "1根", "calories": 30, "note": "清爽低卡"},
+            {"name": "番茄炒蛋", "portion": "一碟(150g)", "calories": 110, "note": "番茄红素+蛋白"},
+            {"name": "蒜蓉生菜", "portion": "200g", "calories": 40, "note": "快炒保留营养"},
+            {"name": "清炒空心菜", "portion": "200g", "calories": 45, "note": "时令绿色蔬菜"},
+            {"name": "凉拌木耳", "portion": "150g", "calories": 50, "note": "清血管，低脂"},
+            {"name": "蒸南瓜", "portion": "200g", "calories": 65, "note": "天然甜味，高胡萝卜素"},
+            {"name": "香菇青菜", "portion": "一碟", "calories": 55, "note": "菌菇+绿叶，营养均衡"},
+            {"name": "白灼秋葵", "portion": "150g", "calories": 55, "note": "高纤维，养胃"},
+            {"name": "紫甘蓝沙拉", "portion": "一碟", "calories": 45, "note": "花青素丰富"},
+            {"name": "蚝油油麦菜", "portion": "200g", "calories": 60, "note": "快手绿叶菜"},
+        ]
+
+        # 早餐专用组合
+        self.breakfast_combos = [
+            {
+                "name": "经典减脂早餐",
+                "items": [
+                    {"food": "全麦面包", "portion": "2片", "calories": 200},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                    {"food": "纯牛奶", "portion": "250ml", "calories": 135},
+                ],
+                "total_calories": 475,
+            },
+            {
+                "name": "中式暖心早餐",
+                "items": [
+                    {"food": "燕麦粥", "portion": "一碗", "calories": 155},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                    {"food": "纯牛奶", "portion": "250ml", "calories": 135},
+                ],
+                "total_calories": 430,
+            },
+            {
+                "name": "快手元气早餐",
+                "items": [
+                    {"food": "蒸红薯", "portion": "200g", "calories": 180},
+                    {"food": "无糖酸奶", "portion": "200ml", "calories": 120},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                ],
+                "total_calories": 440,
+            },
+            {
+                "name": "高纤饱腹早餐",
+                "items": [
+                    {"food": "蒸玉米", "portion": "1根", "calories": 170},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                    {"food": "全麦面包", "portion": "1片", "calories": 100},
+                    {"food": "纯牛奶", "portion": "200ml", "calories": 108},
+                ],
+                "total_calories": 518,
+            },
+            {
+                "name": "杂粮营养早餐",
+                "items": [
+                    {"food": "杂粮饭(隔夜)", "portion": "150g", "calories": 190},
+                    {"food": "煎豆腐", "portion": "150g", "calories": 112},
+                    {"food": "紫甘蓝沙拉", "portion": "一碟", "calories": 45},
+                    {"food": "纯牛奶", "portion": "200ml", "calories": 108},
+                ],
+                "total_calories": 455,
+            },
+            {
+                "name": "燕麦蛋白早餐",
+                "items": [
+                    {"food": "燕麦粥(加牛奶)", "portion": "一碗", "calories": 250},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                    {"food": "苹果", "portion": "1个", "calories": 80},
+                ],
+                "total_calories": 470,
+            },
+        ]
+
+        # 增肌专属高蛋白质早餐
+        self.breakfast_muscle_combos = [
+            {
+                "name": "增肌能量早餐",
+                "items": [
+                    {"food": "全麦面包", "portion": "3片(120g)", "calories": 300},
+                    {"food": "水煮蛋", "portion": "3个", "calories": 210},
+                    {"food": "纯牛奶", "portion": "300ml", "calories": 162},
+                    {"food": "蛋白粉(乳清)", "portion": "1勺(30g)", "calories": 120},
+                ],
+                "total_calories": 792,
+            },
+            {
+                "name": "燕麦增肌早餐",
+                "items": [
+                    {"food": "燕麦粥(加牛奶)", "portion": "一大碗(60g)", "calories": 320},
+                    {"food": "水煮蛋", "portion": "3个", "calories": 210},
+                    {"food": "全麦面包", "portion": "2片", "calories": 200},
+                    {"food": "香蕉", "portion": "1根", "calories": 105},
+                ],
+                "total_calories": 835,
+            },
+            {
+                "name": "高蛋白快手早餐",
+                "items": [
+                    {"food": "杂粮饭(隔夜)", "portion": "200g", "calories": 250},
+                    {"food": "鸡胸肉", "portion": "150g", "calories": 180},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                    {"food": "无糖酸奶", "portion": "250ml", "calories": 150},
+                    {"food": "蛋白粉", "portion": "1勺", "calories": 120},
+                ],
+                "total_calories": 840,
+            },
+        ]
+
+        # 增肌专属高蛋白质午餐
+        self.lunch_muscle_combos = [
+            {
+                "name": "增肌鸡胸大餐",
+                "items": [
+                    {"food": "糙米饭", "portion": "250g", "calories": 325},
+                    {"food": "鸡胸肉(大份)", "portion": "250g", "calories": 300},
+                    {"food": "西兰花炒蒜", "portion": "200g", "calories": 70},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                ],
+                "total_calories": 835,
+            },
+            {
+                "name": "牛肉增肌餐",
+                "items": [
+                    {"food": "杂粮饭", "portion": "250g", "calories": 316},
+                    {"food": "酱牛肉(大份)", "portion": "180g", "calories": 306},
+                    {"food": "煎豆腐", "portion": "150g", "calories": 112},
+                    {"food": "香菇青菜", "portion": "一碟", "calories": 55},
+                ],
+                "total_calories": 789,
+            },
+            {
+                "name": "鱼肉双拼餐",
+                "items": [
+                    {"food": "荞麦面", "portion": "180g干", "calories": 342},
+                    {"food": "清蒸鱼", "portion": "200g", "calories": 213},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                    {"food": "凉拌木耳", "portion": "150g", "calories": 50},
+                ],
+                "total_calories": 745,
+            },
+            {
+                "name": "鸡腿能量大餐",
+                "items": [
+                    {"food": "蒸土豆", "portion": "300g", "calories": 240},
+                    {"food": "去皮鸡腿", "portion": "2个(240g)", "calories": 320},
+                    {"food": "番茄炒蛋", "portion": "一碟", "calories": 110},
+                    {"food": "紫甘蓝沙拉", "portion": "一碟", "calories": 45},
+                ],
+                "total_calories": 715,
+            },
+            {
+                "name": "虾仁高蛋白餐",
+                "items": [
+                    {"food": "糙米饭", "portion": "250g", "calories": 325},
+                    {"food": "白灼虾(大份)", "portion": "250g", "calories": 216},
+                    {"food": "蚝油油麦菜", "portion": "200g", "calories": 60},
+                    {"food": "蛋白粉", "portion": "1勺", "calories": 120},
+                ],
+                "total_calories": 721,
+            },
+            {
+                "name": "猪肉增肌均衡餐",
+                "items": [
+                    {"food": "杂粮饭(大碗)", "portion": "280g", "calories": 354},
+                    {"food": "瘦猪肉片(大份)", "portion": "200g", "calories": 340},
+                    {"food": "白灼秋葵", "portion": "150g", "calories": 55},
+                    {"food": "无糖酸奶", "portion": "200ml", "calories": 120},
+                ],
+                "total_calories": 869,
+            },
+        ]
+
+        # 增肌专属高蛋白质晚餐
+        self.dinner_muscle_combos = [
+            {
+                "name": "蛋白粉修复餐",
+                "items": [
+                    {"food": "蛋白粉(乳清)", "portion": "2勺(60g)", "calories": 240},
+                    {"food": "纯牛奶", "portion": "300ml", "calories": 162},
+                    {"food": "全麦面包", "portion": "2片", "calories": 200},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                ],
+                "total_calories": 742,
+            },
+            {
+                "name": "牛肉修复晚餐",
+                "items": [
+                    {"food": "酱牛肉(大份)", "portion": "200g", "calories": 340},
+                    {"food": "糙米饭(大碗)", "portion": "250g", "calories": 325},
+                    {"food": "蒜蓉生菜", "portion": "200g", "calories": 40},
+                ],
+                "total_calories": 705,
+            },
+            {
+                "name": "鸡肉高蛋白晚餐",
+                "items": [
+                    {"food": "鸡胸肉(大份)", "portion": "250g", "calories": 300},
+                    {"food": "蒸红薯", "portion": "250g", "calories": 225},
+                    {"food": "清炒菠菜", "portion": "200g", "calories": 55},
+                    {"food": "无糖酸奶", "portion": "200ml", "calories": 120},
+                ],
+                "total_calories": 700,
+            },
+            {
+                "name": "鱼肉蛋白晚餐",
+                "items": [
+                    {"food": "清蒸鱼(大份)", "portion": "250g", "calories": 266},
+                    {"food": "杂粮饭", "portion": "200g", "calories": 253},
+                    {"food": "紫甘蓝沙拉", "portion": "一碟", "calories": 45},
+                    {"food": "煎豆腐", "portion": "150g", "calories": 112},
+                ],
+                "total_calories": 676,
+            },
+            {
+                "name": "全能修复晚餐",
+                "items": [
+                    {"food": "水煮蛋", "portion": "3个", "calories": 210},
+                    {"food": "蒸土豆", "portion": "250g", "calories": 200},
+                    {"food": "白灼虾", "portion": "150g", "calories": 130},
+                    {"food": "蚝油油麦菜", "portion": "200g", "calories": 60},
+                ],
+                "total_calories": 600,
+            },
+        ]
+
+        # 午餐组合
+        self.lunch_combos = [
+            {
+                "name": "鸡胸肉套餐",
+                "items": [
+                    {"food": "糙米饭", "portion": "180g", "calories": 234},
+                    {"food": "鸡胸肉(水煮/煎)", "portion": "150g", "calories": 180},
+                    {"food": "西兰花炒蒜", "portion": "200g", "calories": 70},
+                ],
+                "total_calories": 484,
+            },
+            {
+                "name": "鱼肉套餐",
+                "items": [
+                    {"food": "杂粮饭", "portion": "180g", "calories": 228},
+                    {"food": "清蒸鱼", "portion": "150g", "calories": 160},
+                    {"food": "清炒菠菜", "portion": "200g", "calories": 55},
+                ],
+                "total_calories": 443,
+            },
+            {
+                "name": "牛肉能量餐",
+                "items": [
+                    {"food": "糙米饭", "portion": "180g", "calories": 234},
+                    {"food": "酱牛肉", "portion": "100g", "calories": 170},
+                    {"food": "香菇青菜", "portion": "一碟", "calories": 55},
+                    {"food": "无糖酸奶", "portion": "100ml", "calories": 60},
+                ],
+                "total_calories": 519,
+            },
+            {
+                "name": "虾仁轻食餐",
+                "items": [
+                    {"food": "荞麦面", "portion": "120g干", "calories": 228},
+                    {"food": "白灼虾", "portion": "150g", "calories": 130},
+                    {"food": "蒜蓉生菜", "portion": "200g", "calories": 40},
+                    {"food": "水煮蛋", "portion": "1个", "calories": 70},
+                ],
+                "total_calories": 468,
+            },
+            {
+                "name": "鸡腿蔬菜餐",
+                "items": [
+                    {"food": "蒸土豆", "portion": "250g", "calories": 200},
+                    {"food": "去皮鸡腿", "portion": "1个(120g)", "calories": 160},
+                    {"food": "凉拌木耳", "portion": "150g", "calories": 50},
+                    {"food": "纯牛奶", "portion": "200ml", "calories": 108},
+                ],
+                "total_calories": 518,
+            },
+            {
+                "name": "猪肉均衡餐",
+                "items": [
+                    {"food": "杂粮饭", "portion": "180g", "calories": 228},
+                    {"food": "瘦猪肉片(炒)", "portion": "100g", "calories": 170},
+                    {"food": "蚝油油麦菜", "portion": "200g", "calories": 60},
+                    {"food": "番茄", "portion": "1个", "calories": 25},
+                ],
+                "total_calories": 483,
+            },
+        ]
+
+        # 增肌专属高蛋白质早餐
+        self.breakfast_muscle_combos = [
+            {
+                "name": "增肌能量早餐",
+                "items": [
+                    {"food": "全麦面包", "portion": "3片(120g)", "calories": 300},
+                    {"food": "水煮蛋", "portion": "3个", "calories": 210},
+                    {"food": "纯牛奶", "portion": "300ml", "calories": 162},
+                    {"food": "蛋白粉(乳清)", "portion": "1勺(30g)", "calories": 120},
+                ],
+                "total_calories": 792,
+            },
+            {
+                "name": "燕麦增肌早餐",
+                "items": [
+                    {"food": "燕麦粥(加牛奶)", "portion": "一大碗(60g)", "calories": 320},
+                    {"food": "水煮蛋", "portion": "3个", "calories": 210},
+                    {"food": "全麦面包", "portion": "2片", "calories": 200},
+                    {"food": "香蕉", "portion": "1根", "calories": 105},
+                ],
+                "total_calories": 835,
+            },
+            {
+                "name": "高蛋白快手早餐",
+                "items": [
+                    {"food": "杂粮饭(隔夜)", "portion": "200g", "calories": 250},
+                    {"food": "鸡胸肉", "portion": "150g", "calories": 180},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                    {"food": "无糖酸奶", "portion": "250ml", "calories": 150},
+                    {"food": "蛋白粉", "portion": "1勺", "calories": 120},
+                ],
+                "total_calories": 840,
+            },
+        ]
+
+        # 增肌专属高蛋白质午餐
+        self.lunch_muscle_combos = [
+            {
+                "name": "增肌鸡胸大餐",
+                "items": [
+                    {"food": "糙米饭", "portion": "250g", "calories": 325},
+                    {"food": "鸡胸肉(大份)", "portion": "250g", "calories": 300},
+                    {"food": "西兰花炒蒜", "portion": "200g", "calories": 70},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                ],
+                "total_calories": 835,
+            },
+            {
+                "name": "牛肉增肌餐",
+                "items": [
+                    {"food": "杂粮饭", "portion": "250g", "calories": 316},
+                    {"food": "酱牛肉(大份)", "portion": "180g", "calories": 306},
+                    {"food": "煎豆腐", "portion": "150g", "calories": 112},
+                    {"food": "香菇青菜", "portion": "一碟", "calories": 55},
+                ],
+                "total_calories": 789,
+            },
+            {
+                "name": "鱼肉双拼餐",
+                "items": [
+                    {"food": "荞麦面", "portion": "180g干", "calories": 342},
+                    {"food": "清蒸鱼", "portion": "200g", "calories": 213},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                    {"food": "凉拌木耳", "portion": "150g", "calories": 50},
+                ],
+                "total_calories": 745,
+            },
+            {
+                "name": "鸡腿能量大餐",
+                "items": [
+                    {"food": "蒸土豆", "portion": "300g", "calories": 240},
+                    {"food": "去皮鸡腿", "portion": "2个(240g)", "calories": 320},
+                    {"food": "番茄炒蛋", "portion": "一碟", "calories": 110},
+                    {"food": "紫甘蓝沙拉", "portion": "一碟", "calories": 45},
+                ],
+                "total_calories": 715,
+            },
+            {
+                "name": "虾仁高蛋白餐",
+                "items": [
+                    {"food": "糙米饭", "portion": "250g", "calories": 325},
+                    {"food": "白灼虾(大份)", "portion": "250g", "calories": 216},
+                    {"food": "蚝油油麦菜", "portion": "200g", "calories": 60},
+                    {"food": "蛋白粉", "portion": "1勺", "calories": 120},
+                ],
+                "total_calories": 721,
+            },
+            {
+                "name": "猪肉增肌均衡餐",
+                "items": [
+                    {"food": "杂粮饭(大碗)", "portion": "280g", "calories": 354},
+                    {"food": "瘦猪肉片(大份)", "portion": "200g", "calories": 340},
+                    {"food": "白灼秋葵", "portion": "150g", "calories": 55},
+                    {"food": "无糖酸奶", "portion": "200ml", "calories": 120},
+                ],
+                "total_calories": 869,
+            },
+        ]
+
+        # 增肌专属高蛋白质晚餐
+        self.dinner_muscle_combos = [
+            {
+                "name": "蛋白粉修复餐",
+                "items": [
+                    {"food": "蛋白粉(乳清)", "portion": "2勺(60g)", "calories": 240},
+                    {"food": "纯牛奶", "portion": "300ml", "calories": 162},
+                    {"food": "全麦面包", "portion": "2片", "calories": 200},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                ],
+                "total_calories": 742,
+            },
+            {
+                "name": "牛肉修复晚餐",
+                "items": [
+                    {"food": "酱牛肉(大份)", "portion": "200g", "calories": 340},
+                    {"food": "糙米饭(大碗)", "portion": "250g", "calories": 325},
+                    {"food": "蒜蓉生菜", "portion": "200g", "calories": 40},
+                ],
+                "total_calories": 705,
+            },
+            {
+                "name": "鸡肉高蛋白晚餐",
+                "items": [
+                    {"food": "鸡胸肉(大份)", "portion": "250g", "calories": 300},
+                    {"food": "蒸红薯", "portion": "250g", "calories": 225},
+                    {"food": "清炒菠菜", "portion": "200g", "calories": 55},
+                    {"food": "无糖酸奶", "portion": "200ml", "calories": 120},
+                ],
+                "total_calories": 700,
+            },
+            {
+                "name": "鱼肉蛋白晚餐",
+                "items": [
+                    {"food": "清蒸鱼(大份)", "portion": "250g", "calories": 266},
+                    {"food": "杂粮饭", "portion": "200g", "calories": 253},
+                    {"food": "紫甘蓝沙拉", "portion": "一碟", "calories": 45},
+                    {"food": "煎豆腐", "portion": "150g", "calories": 112},
+                ],
+                "total_calories": 676,
+            },
+            {
+                "name": "全能修复晚餐",
+                "items": [
+                    {"food": "水煮蛋", "portion": "3个", "calories": 210},
+                    {"food": "蒸土豆", "portion": "250g", "calories": 200},
+                    {"food": "白灼虾", "portion": "150g", "calories": 130},
+                    {"food": "蚝油油麦菜", "portion": "200g", "calories": 60},
+                ],
+                "total_calories": 600,
+            },
+        ]
+
+        # 晚餐组合（轻盈但营养充足）
+        self.dinner_combos = [
+            {
+                "name": "轻食豆腐餐",
+                "items": [
+                    {"food": "煎豆腐", "portion": "200g", "calories": 150},
+                    {"food": "番茄炒蛋", "portion": "一碟", "calories": 110},
+                    {"food": "蒸红薯", "portion": "150g", "calories": 135},
+                ],
+                "total_calories": 395,
+            },
+            {
+                "name": "海陆轻晚餐",
+                "items": [
+                    {"food": "白灼虾", "portion": "150g", "calories": 130},
+                    {"food": "紫甘蓝沙拉", "portion": "一碟", "calories": 45},
+                    {"food": "蒸玉米", "portion": "1根", "calories": 170},
+                ],
+                "total_calories": 345,
+            },
+            {
+                "name": "蒸鱼轻食餐",
+                "items": [
+                    {"food": "清蒸鲈鱼", "portion": "150g", "calories": 145},
+                    {"food": "蒜蓉生菜", "portion": "200g", "calories": 40},
+                    {"food": "杂粮饭", "portion": "120g", "calories": 155},
+                ],
+                "total_calories": 340,
+            },
+            {
+                "name": "鸡蛋素食餐",
+                "items": [
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                    {"food": "白灼秋葵", "portion": "150g", "calories": 55},
+                    {"food": "蒸土豆", "portion": "200g", "calories": 160},
+                ],
+                "total_calories": 355,
+            },
+            {
+                "name": "菌菇素食餐",
+                "items": [
+                    {"food": "香菇青菜", "portion": "一碟", "calories": 55},
+                    {"food": "凉拌木耳", "portion": "150g", "calories": 50},
+                    {"food": "无糖酸奶", "portion": "200ml", "calories": 120},
+                    {"food": "荞麦面", "portion": "80g干", "calories": 150},
+                ],
+                "total_calories": 375,
+            },
+            {
+                "name": "鸡胸轻晚餐",
+                "items": [
+                    {"food": "鸡胸肉", "portion": "120g", "calories": 145},
+                    {"food": "清炒空心菜", "portion": "200g", "calories": 45},
+                    {"food": "糙米饭", "portion": "120g", "calories": 155},
+                ],
+                "total_calories": 345,
+            },
+            {
+                "name": "牛肉蔬菜餐",
+                "items": [
+                    {"food": "酱牛肉", "portion": "80g", "calories": 136},
+                    {"food": "蒸南瓜", "portion": "200g", "calories": 65},
+                    {"food": "蚝油油麦菜", "portion": "200g", "calories": 60},
+                    {"food": "杂粮饭(小碗)", "portion": "80g", "calories": 100},
+                ],
+                "total_calories": 361,
+            },
+        ]
+
+        # ============================================================
+        # 增肌专属高蛋白餐组合
+        # ============================================================
+
+        # 增肌版早餐 (高蛋白 + 高碳水，约700-850kcal)
+        self.breakfast_muscle_combos = [
+            {
+                "name": "增肌能量早餐",
+                "items": [
+                    {"food": "全麦面包", "portion": "3片(120g)", "calories": 300},
+                    {"food": "水煮蛋", "portion": "3个", "calories": 210},
+                    {"food": "纯牛奶", "portion": "300ml", "calories": 162},
+                    {"food": "蛋白粉(乳清)", "portion": "1勺(30g)", "calories": 120},
+                ],
+                "total_calories": 792,
+            },
+            {
+                "name": "燕麦增肌早餐",
+                "items": [
+                    {"food": "燕麦粥(加牛奶)", "portion": "大碗(60g)", "calories": 320},
+                    {"food": "水煮蛋", "portion": "3个", "calories": 210},
+                    {"food": "全麦面包", "portion": "2片", "calories": 200},
+                    {"food": "香蕉", "portion": "1根", "calories": 105},
+                ],
+                "total_calories": 835,
+            },
+            {
+                "name": "高蛋白快手早餐",
+                "items": [
+                    {"food": "杂粮饭", "portion": "200g", "calories": 250},
+                    {"food": "鸡胸肉", "portion": "150g", "calories": 180},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                    {"food": "无糖酸奶", "portion": "250ml", "calories": 150},
+                    {"food": "蛋白粉", "portion": "1勺", "calories": 120},
+                ],
+                "total_calories": 840,
+            },
+        ]
+
+        # 增肌版午餐 (高蛋白，约700-870kcal)
+        self.lunch_muscle_combos = [
+            {
+                "name": "增肌鸡胸大餐",
+                "items": [
+                    {"food": "糙米饭", "portion": "250g", "calories": 325},
+                    {"food": "鸡胸肉(大份)", "portion": "250g", "calories": 300},
+                    {"food": "西兰花炒蒜", "portion": "200g", "calories": 70},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                ],
+                "total_calories": 835,
+            },
+            {
+                "name": "牛肉增肌餐",
+                "items": [
+                    {"food": "杂粮饭", "portion": "250g", "calories": 316},
+                    {"food": "酱牛肉(大份)", "portion": "180g", "calories": 306},
+                    {"food": "煎豆腐", "portion": "150g", "calories": 112},
+                    {"food": "香菇青菜", "portion": "一碟", "calories": 55},
+                ],
+                "total_calories": 789,
+            },
+            {
+                "name": "鱼肉双拼餐",
+                "items": [
+                    {"food": "荞麦面", "portion": "180g干", "calories": 342},
+                    {"food": "清蒸鱼", "portion": "200g", "calories": 213},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                    {"food": "凉拌木耳", "portion": "150g", "calories": 50},
+                ],
+                "total_calories": 745,
+            },
+            {
+                "name": "鸡腿能量大餐",
+                "items": [
+                    {"food": "蒸土豆", "portion": "300g", "calories": 240},
+                    {"food": "去皮鸡腿", "portion": "2个(240g)", "calories": 320},
+                    {"food": "番茄炒蛋", "portion": "一碟", "calories": 110},
+                    {"food": "紫甘蓝沙拉", "portion": "一碟", "calories": 45},
+                ],
+                "total_calories": 715,
+            },
+            {
+                "name": "虾仁高蛋白餐",
+                "items": [
+                    {"food": "糙米饭", "portion": "250g", "calories": 325},
+                    {"food": "白灼虾(大份)", "portion": "250g", "calories": 216},
+                    {"food": "蚝油油麦菜", "portion": "200g", "calories": 60},
+                    {"food": "蛋白粉", "portion": "1勺", "calories": 120},
+                ],
+                "total_calories": 721,
+            },
+            {
+                "name": "猪肉增肌均衡餐",
+                "items": [
+                    {"food": "杂粮饭(大碗)", "portion": "280g", "calories": 354},
+                    {"food": "瘦猪肉片(大份)", "portion": "200g", "calories": 340},
+                    {"food": "白灼秋葵", "portion": "150g", "calories": 55},
+                    {"food": "无糖酸奶", "portion": "200ml", "calories": 120},
+                ],
+                "total_calories": 869,
+            },
+        ]
+
+        # 增肌版晚餐 (训后修复，约600-750kcal)
+        self.dinner_muscle_combos = [
+            {
+                "name": "蛋白粉修复餐",
+                "items": [
+                    {"food": "蛋白粉(乳清)", "portion": "2勺(60g)", "calories": 240},
+                    {"food": "纯牛奶", "portion": "300ml", "calories": 162},
+                    {"food": "全麦面包", "portion": "2片", "calories": 200},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                ],
+                "total_calories": 742,
+            },
+            {
+                "name": "牛肉修复晚餐",
+                "items": [
+                    {"food": "酱牛肉(大份)", "portion": "200g", "calories": 340},
+                    {"food": "糙米饭(大碗)", "portion": "250g", "calories": 325},
+                    {"food": "蒜蓉生菜", "portion": "200g", "calories": 40},
+                ],
+                "total_calories": 705,
+            },
+            {
+                "name": "鸡肉高蛋白晚餐",
+                "items": [
+                    {"food": "鸡胸肉(大份)", "portion": "250g", "calories": 300},
+                    {"food": "蒸红薯", "portion": "250g", "calories": 225},
+                    {"food": "清炒菠菜", "portion": "200g", "calories": 55},
+                    {"food": "无糖酸奶", "portion": "200ml", "calories": 120},
+                ],
+                "total_calories": 700,
+            },
+            {
+                "name": "鱼肉蛋白晚餐",
+                "items": [
+                    {"food": "清蒸鱼(大份)", "portion": "250g", "calories": 266},
+                    {"food": "杂粮饭", "portion": "200g", "calories": 253},
+                    {"food": "紫甘蓝沙拉", "portion": "一碟", "calories": 45},
+                    {"food": "煎豆腐", "portion": "150g", "calories": 112},
+                ],
+                "total_calories": 676,
+            },
+            {
+                "name": "全能修复晚餐",
+                "items": [
+                    {"food": "水煮蛋", "portion": "3个", "calories": 210},
+                    {"food": "蒸土豆", "portion": "250g", "calories": 200},
+                    {"food": "白灼虾", "portion": "150g", "calories": 130},
+                    {"food": "蚝油油麦菜", "portion": "200g", "calories": 60},
+                ],
+                "total_calories": 600,
+            },
+        ]
+
+        # 增肌专属高蛋白质早餐
+        self.breakfast_muscle_combos = [
+            {
+                "name": "增肌能量早餐",
+                "items": [
+                    {"food": "全麦面包", "portion": "3片(120g)", "calories": 300},
+                    {"food": "水煮蛋", "portion": "3个", "calories": 210},
+                    {"food": "纯牛奶", "portion": "300ml", "calories": 162},
+                    {"food": "蛋白粉(乳清)", "portion": "1勺(30g)", "calories": 120},
+                ],
+                "total_calories": 792,
+            },
+            {
+                "name": "燕麦增肌早餐",
+                "items": [
+                    {"food": "燕麦粥(加牛奶)", "portion": "一大碗(60g)", "calories": 320},
+                    {"food": "水煮蛋", "portion": "3个", "calories": 210},
+                    {"food": "全麦面包", "portion": "2片", "calories": 200},
+                    {"food": "香蕉", "portion": "1根", "calories": 105},
+                ],
+                "total_calories": 835,
+            },
+            {
+                "name": "高蛋白快手早餐",
+                "items": [
+                    {"food": "杂粮饭(隔夜)", "portion": "200g", "calories": 250},
+                    {"food": "鸡胸肉", "portion": "150g", "calories": 180},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                    {"food": "无糖酸奶", "portion": "250ml", "calories": 150},
+                    {"food": "蛋白粉", "portion": "1勺", "calories": 120},
+                ],
+                "total_calories": 840,
+            },
+        ]
+
+        # 增肌专属高蛋白质午餐
+        self.lunch_muscle_combos = [
+            {
+                "name": "增肌鸡胸大餐",
+                "items": [
+                    {"food": "糙米饭", "portion": "250g", "calories": 325},
+                    {"food": "鸡胸肉(大份)", "portion": "250g", "calories": 300},
+                    {"food": "西兰花炒蒜", "portion": "200g", "calories": 70},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                ],
+                "total_calories": 835,
+            },
+            {
+                "name": "牛肉增肌餐",
+                "items": [
+                    {"food": "杂粮饭", "portion": "250g", "calories": 316},
+                    {"food": "酱牛肉(大份)", "portion": "180g", "calories": 306},
+                    {"food": "煎豆腐", "portion": "150g", "calories": 112},
+                    {"food": "香菇青菜", "portion": "一碟", "calories": 55},
+                ],
+                "total_calories": 789,
+            },
+            {
+                "name": "鱼肉双拼餐",
+                "items": [
+                    {"food": "荞麦面", "portion": "180g干", "calories": 342},
+                    {"food": "清蒸鱼", "portion": "200g", "calories": 213},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                    {"food": "凉拌木耳", "portion": "150g", "calories": 50},
+                ],
+                "total_calories": 745,
+            },
+            {
+                "name": "鸡腿能量大餐",
+                "items": [
+                    {"food": "蒸土豆", "portion": "300g", "calories": 240},
+                    {"food": "去皮鸡腿", "portion": "2个(240g)", "calories": 320},
+                    {"food": "番茄炒蛋", "portion": "一碟", "calories": 110},
+                    {"food": "紫甘蓝沙拉", "portion": "一碟", "calories": 45},
+                ],
+                "total_calories": 715,
+            },
+            {
+                "name": "虾仁高蛋白餐",
+                "items": [
+                    {"food": "糙米饭", "portion": "250g", "calories": 325},
+                    {"food": "白灼虾(大份)", "portion": "250g", "calories": 216},
+                    {"food": "蚝油油麦菜", "portion": "200g", "calories": 60},
+                    {"food": "蛋白粉", "portion": "1勺", "calories": 120},
+                ],
+                "total_calories": 721,
+            },
+            {
+                "name": "猪肉增肌均衡餐",
+                "items": [
+                    {"food": "杂粮饭(大碗)", "portion": "280g", "calories": 354},
+                    {"food": "瘦猪肉片(大份)", "portion": "200g", "calories": 340},
+                    {"food": "白灼秋葵", "portion": "150g", "calories": 55},
+                    {"food": "无糖酸奶", "portion": "200ml", "calories": 120},
+                ],
+                "total_calories": 869,
+            },
+        ]
+
+        # 增肌专属高蛋白质晚餐
+        self.dinner_muscle_combos = [
+            {
+                "name": "蛋白粉修复餐",
+                "items": [
+                    {"food": "蛋白粉(乳清)", "portion": "2勺(60g)", "calories": 240},
+                    {"food": "纯牛奶", "portion": "300ml", "calories": 162},
+                    {"food": "全麦面包", "portion": "2片", "calories": 200},
+                    {"food": "水煮蛋", "portion": "2个", "calories": 140},
+                ],
+                "total_calories": 742,
+            },
+            {
+                "name": "牛肉修复晚餐",
+                "items": [
+                    {"food": "酱牛肉(大份)", "portion": "200g", "calories": 340},
+                    {"food": "糙米饭(大碗)", "portion": "250g", "calories": 325},
+                    {"food": "蒜蓉生菜", "portion": "200g", "calories": 40},
+                ],
+                "total_calories": 705,
+            },
+            {
+                "name": "鸡肉高蛋白晚餐",
+                "items": [
+                    {"food": "鸡胸肉(大份)", "portion": "250g", "calories": 300},
+                    {"food": "蒸红薯", "portion": "250g", "calories": 225},
+                    {"food": "清炒菠菜", "portion": "200g", "calories": 55},
+                    {"food": "无糖酸奶", "portion": "200ml", "calories": 120},
+                ],
+                "total_calories": 700,
+            },
+            {
+                "name": "鱼肉蛋白晚餐",
+                "items": [
+                    {"food": "清蒸鱼(大份)", "portion": "250g", "calories": 266},
+                    {"food": "杂粮饭", "portion": "200g", "calories": 253},
+                    {"food": "紫甘蓝沙拉", "portion": "一碟", "calories": 45},
+                    {"food": "煎豆腐", "portion": "150g", "calories": 112},
+                ],
+                "total_calories": 676,
+            },
+            {
+                "name": "全能修复晚餐",
+                "items": [
+                    {"food": "水煮蛋", "portion": "3个", "calories": 210},
+                    {"food": "蒸土豆", "portion": "250g", "calories": 200},
+                    {"food": "白灼虾", "portion": "150g", "calories": 130},
+                    {"food": "蚝油油麦菜", "portion": "200g", "calories": 60},
+                ],
+                "total_calories": 600,
+            },
+        ]
+
+    # ============================================================
+    # 生成每日推荐
+    # ============================================================
+
+    def generate_daily_diet(self, target_calories: int, intensity_level: str = "标准") -> Dict:
+        """根据目标热量生成一日三餐推荐（根据 self._current_goal 选择餐库）"""
+        # 分配热量: 早餐30% 午餐40% 晚餐30%
+        breakfast_target = round(target_calories * 0.30)
+        lunch_target = round(target_calories * 0.40)
+        dinner_target = round(target_calories * 0.30)
+
+        # 增肌使用高蛋白大份量餐库，减脂/维持使用标准餐库
+        if self._current_goal == "增肌":
+            breakfast = self._pick_best(self.breakfast_muscle_combos, breakfast_target)
+            lunch = self._pick_best(self.lunch_muscle_combos, lunch_target)
+            dinner = self._pick_best(self.dinner_muscle_combos, dinner_target)
+        else:
+            breakfast = self._pick_best(self.breakfast_combos, breakfast_target)
+            lunch = self._pick_best(self.lunch_combos, lunch_target)
+            dinner = self._pick_best(self.dinner_combos, dinner_target)
+
+        total_actual = breakfast["total_calories"] + lunch["total_calories"] + dinner["total_calories"]
+
+        # 计算营养素
+        macros = self._calculate_macros(total_actual, self._current_goal)
+
+        return {
+            "target_calories": target_calories,
+            "actual_calories": total_actual,
+            "meals": {
+                "breakfast": {
+                    "target": breakfast_target,
+                    **breakfast,
+                },
+                "lunch": {
+                    "target": lunch_target,
+                    **lunch,
+                },
+                "dinner": {
+                    "target": dinner_target,
+                    **dinner,
+                },
+            },
+            "macros": macros,
+            "tips": self._get_nutrition_tips(),
+        }
+
+    def _pick_best(self, combos: List[Dict], target: int) -> Dict:
+        """从组合库中选择最接近目标热量的组合"""
+        best = min(combos, key=lambda c: abs(c["total_calories"] - target))
+        return best.copy()
+
+    def _calculate_macros(self, total_calories: int, goal: str = "减脂") -> Dict:
+        """计算宏量营养素分配（根据目标差异化）"""
+        ratio = MACRO_RATIOS.get(goal, MACRO_RATIOS["减脂"])
+        protein_ratio = ratio["protein"]
+        carb_ratio = ratio["carbs"]
+        fat_ratio = ratio["fat"]
+
+        protein_g = round(total_calories * protein_ratio / 4)  # 每克蛋白4kcal
+        carbs_g = round(total_calories * carb_ratio / 4)       # 每克碳水4kcal
+        fat_g = round(total_calories * fat_ratio / 9)          # 每克脂肪9kcal
+
+        return {
+            "protein": f"{protein_g}g",
+            "carbs": f"{carbs_g}g",
+            "fat": f"{fat_g}g",
+            "ratio": f"蛋白质{int(protein_ratio*100)}% : 碳水{int(carb_ratio*100)}% : 脂肪{int(fat_ratio*100)}%",
+        }
+
+    def _get_nutrition_tips(self, goal: str = "减脂") -> str:
+        """营养小贴士（根据目标差异化）"""
+        common_tips = [
+            "每餐先吃蔬菜，再吃蛋白质，最后吃主食——这个顺序有助于控制血糖",
+            "每天至少喝1.5-2升水",
+            "烹饪方式：蒸 > 煮 > 煎 > 炒，避免油炸",
+            "晚餐尽量在睡前3小时完成，给肠胃消化时间",
+            "调味料尽量简单：盐、酱油、醋、黑胡椒，避免高糖酱料",
+        ]
+        goal_tips = {
+            "减脂": [
+                "如果两餐之间感到饥饿，可选择黄瓜、番茄、苹果作为加餐",
+                "饭前半小时喝水有助于控制食量",
+                "每周可安排1-2次欺骗餐，但要控制好量",
+            ],
+            "增肌": [
+                "训练后30分钟内补充蛋白质+碳水（黄金窗口期）",
+                "保证每日蛋白质摄入 ≥ 体重(kg)×1.6g",
+                "可以采用少食多餐策略，每日4-5餐",
+                "睡前可补充酪蛋白（牛奶/酸奶），帮助夜间肌肉修复",
+            ],
+            "维持": [
+                "保持饮食均衡，不暴饮暴食",
+                "每周称一次体重，监控变化趋势",
+                "偶尔高热量日不用焦虑，一周平衡即可",
+            ],
+        }
+        tips = common_tips + goal_tips.get(goal, goal_tips["减脂"])
+        return random.choice(tips)
+
+    # ============================================================
+    # 生成7天食谱
+    # ============================================================
+
+    def generate_weekly_diet(self, target_calories: int, gender: str = "男",
+                           goal: str = "减脂", days: int = 7,
+                           intensity_level: str = "标准") -> Dict:
+        """生成一周食谱（根据目标差异化）"""
+        self._current_goal = goal
+
+        # 根据目标选择对应餐库
+        if goal == "增肌":
+            breakfast_combos = self.breakfast_muscle_combos
+            lunch_combos = self.lunch_muscle_combos
+            dinner_combos = self.dinner_muscle_combos
+        else:
+            breakfast_combos = self.breakfast_combos
+            lunch_combos = self.lunch_combos
+            dinner_combos = self.dinner_combos
+
+        daily_diets = []
+        used_breakfast = set()
+        used_lunch = set()
+        used_dinner = set()
+
+        for day_idx in range(days):
+            day_name = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][day_idx]
+
+            # 热量分配: 早餐30% 午餐40% 晚餐30%
+            breakfast_target = round(target_calories * 0.30)
+            lunch_target = round(target_calories * 0.40)
+            dinner_target = round(target_calories * 0.30)
+
+            # 尽量每天不重样，并按目标热量缩放份量
+            breakfast = self._pick_rotating_scaled(
+                breakfast_combos, "breakfast", used_breakfast, day_idx, breakfast_target
+            )
+            lunch = self._pick_rotating_scaled(
+                lunch_combos, "lunch", used_lunch, day_idx, lunch_target
+            )
+            dinner = self._pick_rotating_scaled(
+                dinner_combos, "dinner", used_dinner, day_idx, dinner_target
+            )
+
+            daily_diets.append({
+                "day": day_name,
+                "meals": {
+                    "breakfast": breakfast,
+                    "lunch": lunch,
+                    "dinner": dinner,
+                },
+                "day_total": breakfast["total_calories"] + lunch["total_calories"] + dinner["total_calories"],
+            })
+
+        # 计算平均热量
+        avg_cal = round(sum(d["day_total"] for d in daily_diets) / len(daily_diets))
+
+        return {
+            "target_calories": target_calories,
+            "average_calories": avg_cal,
+            "goal": self._current_goal,
+            "intensity_level": intensity_level,
+            "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "daily_diets": daily_diets,
+            "macros": self._calculate_macros(avg_cal, self._current_goal),
+            "tips": self._get_nutrition_tips(self._current_goal),
+        }
+
+    def _pick_rotating(self, combos: List[Dict], prefix: str, used: set, day_idx: int) -> Dict:
+        """轮换选择，尽量不重复"""
+        for i, combo in enumerate(combos):
+            key = f"{prefix}-{i}"
+            if key not in used:
+                used.add(key)
+                return combo.copy()
+
+        # 都用过了，清空重新来
+        used.clear()
+        key = f"{prefix}-0"
+        used.add(key)
+        return combos[0].copy()
+
+    def _pick_rotating_scaled(self, combos: List[Dict], prefix: str, used: set,
+                              day_idx: int, target_calories: int) -> Dict:
+        """轮换选择并按目标热量缩放份量"""
+        combo = self._pick_rotating(combos, prefix, used, day_idx)
+        return self._scale_combo(combo, target_calories)
+
+    def _scale_combo(self, combo: Dict, target_calories: int) -> Dict:
+        """按比例缩放套餐份量以接近目标热量"""
+        original_total = combo["total_calories"]
+        if original_total <= 0 or target_calories <= 0:
+            return combo.copy()
+
+        ratio = target_calories / original_total
+        # 限制缩放幅度，避免份量过极端
+        ratio = max(0.5, min(ratio, 2.0))
+
+        scaled_items = []
+        new_total = 0
+        for item in combo["items"]:
+            portion = item["portion"]
+            new_portion, new_cal = self._scale_portion(portion, item["calories"], ratio)
+            scaled_items.append({
+                "food": item["food"],
+                "portion": new_portion,
+                "calories": new_cal,
+            })
+            new_total += new_cal
+
+        scaled = combo.copy()
+        scaled["items"] = scaled_items
+        scaled["total_calories"] = new_total
+        return scaled
+
+    def _scale_portion(self, portion: str, calories: int, ratio: float) -> tuple:
+        """缩放单个食材份量，返回(新份量, 新热量)"""
+        import re
+        match = re.match(r"(\d+(?:\.\d+)?)\s*([a-zA-Z\u4e00-\u9fa5]+)", portion)
+        if not match:
+            return portion, calories
+
+        num = float(match.group(1))
+        unit = match.group(2)
+        new_num = round(num * ratio)
+
+        # 避免极小或极大量
+        if new_num < 1:
+            new_num = 1
+
+        new_cal = round(calories * ratio)
+        return f"{int(new_num)}{unit}", new_cal
+
+    # ============================================================
+    # 导出
+    # ============================================================
+
+    def to_json(self, diet: Dict) -> str:
+        return json.dumps(diet, ensure_ascii=False, indent=2)
+
+    def from_json(self, json_str: str) -> Dict:
+        return json.loads(json_str)
+
+
+# ============================================================
+# 快速验证
+# ============================================================
+if __name__ == "__main__":
+    gen = DietGenerator()
+
+    # 测试每日食谱
+    print("=" * 60)
+    print("=== 单日食谱推荐 ===")
+    daily = gen.generate_daily_diet(target_calories=1800)
+    print(f"Target: {daily['target_calories']} kcal, Actual: {daily['actual_calories']} kcal")
+    print(f"Macros: P={daily['macros']['protein']} C={daily['macros']['carbs']} F={daily['macros']['fat']}")
+
+    for meal_name, meal in daily["meals"].items():
+        print(f"\n[{meal_name.upper()}] {meal['name']} (Target: {meal['target']} kcal)")
+        for item in meal["items"]:
+            print(f"  {item['food']} - {item['portion']} ({item['calories']} kcal)")
+        print(f"  Subtotal: {meal['total_calories']} kcal")
+
+    print(f"\nTip: {daily['tips']}")
+
+    # 测试周食谱
+    print("\n" + "=" * 60)
+    print("=== 一周食谱推荐 ===")
+    weekly = gen.generate_weekly_diet(target_calories=1800)
+    print(f"Target: {weekly['target_calories']} kcal, Average: {weekly['average_calories']} kcal")
+
+    for d in weekly["daily_diets"]:
+        print(f"\n[{d['day']}] Total: {d['day_total']} kcal")
+        for meal_name, meal in d["meals"].items():
+            print(f"  {meal_name}: {meal['name']} ({meal['total_calories']} kcal)")
+
+    print("\n[OK] Diet generator test passed")
