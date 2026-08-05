@@ -144,6 +144,7 @@ class PlanGenerator:
             "有氧": [],
             "柔韧": [],
         }
+        self._exercise_library = []  # 默认空动作库，避免属性缺失
 
     @staticmethod
     def calculate_bmi(weight_kg: float, height_cm: float) -> Dict:
@@ -463,6 +464,92 @@ class PlanGenerator:
                         "note": "根据你的要求调整为休息日"
                     }
 
+        # 8. 训练日结构重组（关键词兜底，复杂语义仍建议使用 LLM）
+        def _first_strength_idx(skip_indices=None):
+            skip = skip_indices or set()
+            for i, day in enumerate(adjusted):
+                if i in skip:
+                    continue
+                day_type = day.get("type") or day.get("tag", "")
+                if day_type in ("力量", "力量+有氧", "力量+柔韧"):
+                    return i
+            return None
+
+        used_indices = set()
+
+        # 胸背一起练
+        if any(k in feedback for k in ["胸背", "胸和背", "胸、背", "胸与背"]):
+            idx = _first_strength_idx()
+            if idx is not None:
+                adjusted[idx] = {
+                    "type": "力量", "tag": "胸背训练日", "weekday": weekdays[idx],
+                    "title": "胸背力量训练", "duration": "45-60分钟",
+                    "exercises": self._build_muscle_day(["胸", "背"], count=5),
+                    "note": "根据你的要求：胸和背部一起训练"
+                }
+                used_indices.add(idx)
+
+        # 肩腹一起练
+        if any(k in feedback for k in ["肩腹", "肩和腹", "肩、腹", "肩部腹部", "肩与腹"]):
+            idx = _first_strength_idx(used_indices)
+            if idx is not None:
+                adjusted[idx] = {
+                    "type": "力量", "tag": "肩腹训练日", "weekday": weekdays[idx],
+                    "title": "肩腹力量训练", "duration": "45-60分钟",
+                    "exercises": self._build_muscle_day(["肩", "腹"], count=5),
+                    "note": "根据你的要求：肩部和腹部一起训练"
+                }
+                used_indices.add(idx)
+
+        # 腿部单独一天
+        if any(k in feedback for k in ["腿部", "练腿", "腿日", "下肢"]):
+            idx = _first_strength_idx(used_indices)
+            if idx is not None:
+                adjusted[idx] = {
+                    "type": "力量", "tag": "腿部训练日", "weekday": weekdays[idx],
+                    "title": "腿部力量训练", "duration": "45-60分钟",
+                    "exercises": self._build_muscle_day(["腿", "下肢"], count=5),
+                    "note": "根据你的要求：腿部单独一天训练"
+                }
+                used_indices.add(idx)
+
+        # 加入游泳
+        if "游泳" in feedback:
+            swim_set = False
+            for i, day in enumerate(adjusted):
+                if i in used_indices:
+                    continue
+                day_type = day.get("type") or day.get("tag", "")
+                if day_type in ("有氧", "休息", "力量+有氧"):
+                    adjusted[i] = {
+                        "type": "有氧", "tag": "游泳有氧", "weekday": weekdays[i],
+                        "title": "游泳有氧训练", "duration": "30-45分钟",
+                        "exercises": [{
+                            "name": "游泳", "sets": 1, "reps": "持续",
+                            "duration": "30-45分钟", "rest_seconds": 0,
+                            "note": "根据你的要求加入游泳"
+                        }],
+                        "note": "根据你的要求：加入游泳训练"
+                    }
+                    swim_set = True
+                    break
+            if not swim_set:
+                # 如果没有合适的日子，替换最后一个休息日或插入到周日
+                for i in range(len(adjusted) - 1, -1, -1):
+                    day_type = adjusted[i].get("type") or adjusted[i].get("tag", "")
+                    if day_type == "休息":
+                        adjusted[i] = {
+                            "type": "有氧", "tag": "游泳有氧", "weekday": weekdays[i],
+                            "title": "游泳有氧训练", "duration": "30-45分钟",
+                            "exercises": [{
+                                "name": "游泳", "sets": 1, "reps": "持续",
+                                "duration": "30-45分钟", "rest_seconds": 0,
+                                "note": "根据你的要求加入游泳"
+                            }],
+                            "note": "根据你的要求：加入游泳训练"
+                        }
+                        break
+
         return adjusted
 
     def _find_alternative_exercise(self, current_name: str, equip: str = "",
@@ -491,10 +578,51 @@ class PlanGenerator:
             return None
         for ex in self._exercise_library:
             name = ex.get("name", "")
-            target = ex.get("target", "")
+            target = ex.get("target", "") or ex.get("target_muscle", "")
             if muscle in name or muscle in target:
                 return {"name": name, "note": f"重点训练{muscle}"}
         return None
+
+    def _find_exercises_by_muscle(self, muscle: str, limit: int = 3,
+                                   exclude: Optional[set] = None) -> List[Dict]:
+        """从动作库中按目标肌群查找多个动作"""
+        if not self._exercise_library:
+            return []
+        exclude = exclude or set()
+        result = []
+        for ex in self._exercise_library:
+            name = ex.get("name", "")
+            target = ex.get("target", "") or ex.get("target_muscle", "")
+            if muscle in name or muscle in target:
+                if name not in exclude:
+                    result.append({"name": name, "note": f"重点训练{muscle}"})
+                    if len(result) >= limit:
+                        break
+        return result
+
+    def _build_muscle_day(self, muscles: List[str], count: int = 5) -> List[Dict]:
+        """根据肌群列表构建一天的训练动作"""
+        result = []
+        seen = set()
+        for muscle in muscles:
+            found = self._find_exercises_by_muscle(muscle, limit=3, exclude=seen)
+            for ex in found:
+                if len(result) >= count:
+                    break
+                name = ex["name"]
+                if name in seen:
+                    continue
+                seen.add(name)
+                result.append({
+                    "name": name,
+                    "sets": 4,
+                    "reps": "10-12",
+                    "rest_seconds": 60,
+                    "note": ex.get("note", f"重点训练{muscle}")
+                })
+            if len(result) >= count:
+                break
+        return result
 
     def _expand_to_4_weeks(self, base_week: List[Dict], goal: str,
                            intensity: str) -> List[Dict]:

@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import Colors, Fonts, PADDING_LARGE, PADDING_MEDIUM, PADDING_SMALL
 from engine.diet_generator import DietGenerator
 from engine.exporter import Exporter
+from engine.llm_adapter import LLMAdapter
 from views.scrolled_frame import ScrolledFrame
 
 
@@ -33,6 +34,11 @@ class DietView:
         self._week_complete_shown = False  # 防止重复弹窗
         self._pending_new_week = False   # 身体信息更新后触发新周
         self._main_view = None           # MainView 引用，用于页面导航
+        self._diet_confirmed = False     # 饮食是否已确认（审核模式）
+        self._review_bar_frame = None    # 审核栏引用
+        self._use_llm_diet_var = None    # LLM 开关变量
+        self._use_llm_diet = False       # 是否使用 LLM 智能调整
+        self._llm_diet = LLMAdapter()    # LLM 适配器实例
 
         self.frame = tk.Frame(parent, bg=Colors.BG_MAIN)
         self._build_ui()
@@ -176,7 +182,319 @@ class DietView:
         self.current_week_monday = None  # 让 _render_diet 自己算本周一
         self.selected_day_index = 0
         self._week_complete_shown = False
+        self._diet_confirmed = False
         self._do_generate_diet()
+
+    # ============================================================
+    # 饮食审核栏 + LLM 反馈
+    # ============================================================
+
+    def _render_diet_review_bar(self):
+        """在饮食计划顶部渲染审核/确认栏"""
+        if self._review_bar_frame and self._review_bar_frame.winfo_exists():
+            self._review_bar_frame.destroy()
+        self._review_bar_frame = None
+
+        if self._diet_confirmed:
+            return
+
+        bar = tk.Frame(self.diet_area, bg="#FFF8E1", highlightbackground=Colors.GOLD_PRIMARY,
+                       highlightthickness=1)
+        bar.pack(fill="x", pady=(0, 12))
+
+        inner = tk.Frame(bar, bg="#FFF8E1")
+        inner.pack(fill="x", padx=16, pady=12)
+
+        hint_row = tk.Frame(inner, bg="#FFF8E1")
+        hint_row.pack(fill="x")
+
+        tk.Label(hint_row, text="饮食审核中",
+                 font=("Microsoft YaHei", 14, "bold"),
+                 fg=Colors.GOLD_PRIMARY, bg="#FFF8E1").pack(side="left")
+        tk.Label(hint_row, text=" — 你可以提出修改建议，确认后再开始打卡",
+                 font=Fonts.SMALL, fg=Colors.TEXT_SECONDARY, bg="#FFF8E1").pack(side="left")
+
+        # AI 智能调整开关（始终显示，未配置时给出引导）
+        self._llm_diet = LLMAdapter(db=self.auth.db)
+        ai_row = tk.Frame(inner, bg="#FFF8E1")
+        ai_row.pack(fill="x", pady=(6, 0))
+
+        if self._llm_diet.enabled:
+            self._use_llm_diet_var = tk.BooleanVar(value=True)
+            self._use_llm_diet = True
+            tk.Checkbutton(
+                ai_row,
+                text="💡 AI 智能调整（已启用 LLM，可理解自然语言需求）",
+                variable=self._use_llm_diet_var,
+                font=Fonts.SMALL,
+                fg="#5D4037",
+                bg="#FFF8E1",
+                selectcolor="#FFF8E1",
+                activeforeground=Colors.GOLD_PRIMARY,
+                activebackground="#FFF8E1",
+                command=lambda: setattr(self, '_use_llm_diet', self._use_llm_diet_var.get()),
+            ).pack(side="left")
+        else:
+            tk.Label(
+                ai_row,
+                text="⚠️ 未配置 LLM，复杂自然语言需求（如“周三晚餐换成沙县鸡腿饭”）无法理解。",
+                font=Fonts.SMALL,
+                fg=Colors.ERROR,
+                bg="#FFF8E1",
+            ).pack(side="left")
+            tk.Button(
+                ai_row,
+                text="去设置配置",
+                font=Fonts.SMALL,
+                fg=Colors.BG_MAIN,
+                bg=Colors.GOLD_PRIMARY,
+                activebackground=Colors.GOLD_ACTIVE,
+                relief="flat", bd=0, cursor="hand2",
+                padx=10, pady=2,
+                command=self._go_to_settings,
+            ).pack(side="left", padx=(10, 0))
+
+        # 反馈输入行
+        input_row = tk.Frame(inner, bg="#FFF8E1")
+        input_row.pack(fill="x", pady=(10, 8))
+
+        self.diet_feedback_entry = tk.Entry(
+            input_row, font=Fonts.SMALL,
+            fg=Colors.TEXT_PRIMARY, bg=Colors.BG_MAIN,
+            relief="solid", bd=1,
+        )
+        self.diet_feedback_entry.pack(side="left", fill="x", expand=True, ipady=4)
+        self.diet_feedback_entry.bind("<Return>", lambda e: self._regenerate_diet_with_feedback())
+        placeholder = "例：周三晚餐换成沙县鸡腿饭 / 午餐加点牛肉 / 今天吃素食"
+        self.diet_feedback_entry.insert(0, placeholder)
+        self.diet_feedback_entry.bind("<FocusIn>", self._clear_diet_fb_placeholder)
+        self.diet_feedback_entry.bind("<FocusOut>", self._restore_diet_fb_placeholder)
+
+        tk.Button(
+            input_row, text="根据建议重新生成",
+            font=Fonts.SMALL,
+            fg=Colors.BG_MAIN, bg="#FF9800",
+            activebackground="#F57C00",
+            relief="flat", bd=0, cursor="hand2",
+            padx=14, pady=5,
+            command=self._regenerate_diet_with_feedback,
+        ).pack(side="left", padx=(10, 0))
+
+        # 确认按钮
+        btn_row = tk.Frame(inner, bg="#FFF8E1")
+        btn_row.pack(fill="x")
+
+        tk.Button(
+            btn_row, text="确认使用此饮食计划，开始打卡",
+            font=Fonts.BUTTON,
+            fg=Colors.BG_MAIN, bg=Colors.SUCCESS,
+            activebackground="#388E3C",
+            relief="flat", bd=0, cursor="hand2",
+            padx=20, pady=8,
+            command=self._confirm_diet,
+        ).pack(side="left")
+
+        self._review_bar_frame = bar
+
+    def _clear_diet_fb_placeholder(self, event=None):
+        placeholder = "例：周三晚餐换成沙县鸡腿饭 / 午餐加点牛肉 / 今天吃素食"
+        if self.diet_feedback_entry.get() == placeholder:
+            self.diet_feedback_entry.delete(0, "end")
+            self.diet_feedback_entry.config(fg=Colors.TEXT_PRIMARY)
+
+    def _restore_diet_fb_placeholder(self, event=None):
+        placeholder = "例：周三晚餐换成沙县鸡腿饭 / 午餐加点牛肉 / 今天吃素食"
+        if not self.diet_feedback_entry.get().strip():
+            self.diet_feedback_entry.insert(0, placeholder)
+            self.diet_feedback_entry.config(fg=Colors.TEXT_SECONDARY)
+
+    def _go_to_settings(self):
+        """跳转到设置页"""
+        if self._main_view:
+            try:
+                self._main_view._switch_page("settings")
+            except Exception:
+                pass
+
+    def _regenerate_diet_with_feedback(self):
+        """根据用户反馈重新生成饮食计划"""
+        placeholder = "例：周三晚餐换成沙县鸡腿饭 / 午餐加点牛肉 / 今天吃素食"
+        feedback = self.diet_feedback_entry.get().strip()
+        if not feedback or feedback == placeholder:
+            messagebox.showwarning("提示", "请先输入你的修改建议")
+            return
+
+        body = self.current_body_info
+        if not body:
+            body = self._get_body_data_for_diet()
+        if not body:
+            return
+
+        self.generate_btn.config(state="disabled")
+        self.status_label.config(text="正在根据你的建议重新生成...", fg=Colors.GOLD_PRIMARY)
+        self.frame.update_idletasks()
+
+        # 判断使用 LLM 还是本地重新生成
+        use_llm = self._use_llm_diet and self._llm_diet.enabled
+        diet = None
+
+        if use_llm:
+            self.status_label.config(text="AI 思考中...", fg=Colors.GOLD_PRIMARY)
+            self.frame.update_idletasks()
+            diet = self._regenerate_diet_via_llm(body, feedback)
+
+        if diet is None:
+            if use_llm:
+                self.status_label.config(text="AI 调整失败，使用本地重新生成", fg=Colors.WARNING)
+                self.frame.update_idletasks()
+            # 本地重新生成（重新随机 + 基础反馈匹配）
+            try:
+                goal = body.get("goal", "减脂")
+                deficit_level = body.get("deficit_level", "标准")
+                self.generator = DietGenerator()
+                self.generator.configure_for_profile(goal, deficit_level)
+                diet = self.generator.generate_diet_plan(body)
+                # 应用简单关键词替换
+                diet = self._apply_diet_keyword_feedback(diet, feedback)
+            except Exception:
+                diet = None
+
+        if diet is None:
+            self.generate_btn.config(state="normal")
+            self.status_label.config(text="重新生成失败", fg=Colors.ERROR)
+            return
+
+        self.current_diet = diet
+        self.export_btn.config(state="normal")
+
+        user_id = self.auth.get_current_user_id()
+        import json as _json
+        diet_json = _json.dumps(diet, ensure_ascii=False, default=str)
+        self.auth.db.save_diet(user_id, diet_json)
+
+        self.generate_btn.config(state="normal")
+        self._diet_confirmed = False
+        self._render_diet(diet)
+        self.status_label.config(text="已根据建议重新生成，请再次审核", fg=Colors.GOLD_PRIMARY)
+
+    def _regenerate_diet_via_llm(self, body: dict, feedback: str):
+        """通过 LLM 重新生成饮食计划"""
+        import json
+        current = self.current_diet or {}
+        weekly = current.get("weekly_diets", [])
+        overview = current.get("overview", {})
+
+        # 构建当前饮食摘要
+        week_summary = []
+        for i, day in enumerate(weekly[:7]):
+            weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+            meals = day.get("meals", {})
+            day_info = {"weekday": weekdays[i] if i < 7 else f"Day{i+1}"}
+            for mk, mv in meals.items():
+                foods = [{"name": f.get("name", ""), "amount": f.get("amount", ""),
+                          "calories": f.get("calories", "")} for f in mv.get("foods", [])]
+                day_info[mk] = {"calories": mv.get("calories", 0), "foods": foods}
+            week_summary.append(day_info)
+
+        system_prompt = (
+            "你是一位专业营养师。用户提供了当前饮食计划和修改建议，"
+            "你需要返回调整后的7天饮食计划JSON。\n\n"
+            "规则：\n"
+            "- 格式与给定结构严格一致\n"
+            "- 每天包含4餐: breakfast(早餐), lunch(午餐), dinner(晚餐), snacks(加餐)\n"
+            "- 每餐包含: calories(热量kcal), foods[] 数组\n"
+            "- 每个food包含: name(菜名), amount(份量), calories(热量)\n"
+            "- 替换菜名时，给出合理的热量估算\n"
+            "- 保持每日总热量与原计划接近\n"
+            "- 只返回 JSON，不要其他文字"
+        )
+
+        json_format_example = '{"weekly_diets": [{"meals": {...}}, ...]}'
+        user_prompt = (
+            f"用户目标热量：{overview.get('target_calories', '2000')} kcal/天\n"
+            f"目标：{overview.get('goal', '减脂')}\n\n"
+            f"当前饮食计划（7天）：\n{json.dumps(week_summary, ensure_ascii=False, indent=2)}\n\n"
+            f"用户反馈：{feedback}\n\n"
+            f"请返回调整后的7天饮食计划JSON。格式：{json_format_example}"
+        )
+
+        ok, content = self._llm_diet.call(system_prompt, user_prompt, temperature=0.7)
+        if not ok:
+            return None
+
+        parsed = LLMAdapter.extract_json(content)
+        if not parsed:
+            return None
+
+        # 提取 weekly_diets
+        new_weekly = parsed.get("weekly_diets", []) if isinstance(parsed, dict) else []
+        if isinstance(parsed, list):
+            new_weekly = parsed
+
+        if not new_weekly or len(new_weekly) == 0:
+            return None
+
+        new_diet = dict(current)
+        new_diet["weekly_diets"] = new_weekly[:7]
+        return new_diet
+
+    def _apply_diet_keyword_feedback(self, diet: dict, feedback: str) -> dict:
+        """本地关键词匹配：替换指定餐食"""
+        import copy
+        diet = copy.deepcopy(diet)
+        weekly = diet.get("weekly_diets", [])
+        if not weekly:
+            return diet
+
+        # "某天某餐换某物"
+        weekdays = {"周一": 0, "周二": 1, "周三": 2, "周四": 3, "周五": 4, "周六": 5, "周日": 6}
+        meal_keys = {"早餐": "breakfast", "午餐": "lunch", "晚餐": "dinner", "加餐": "snacks"}
+
+        for day_name, day_idx in weekdays.items():
+            if day_name not in feedback:
+                continue
+            for meal_name, meal_key in meal_keys.items():
+                if meal_name not in feedback:
+                    continue
+                # 尝试提取替换目标
+                import re
+                replace_patterns = [
+                    rf"换(?:成|为|了)?(.+?)(?:[，。\s]|$)",
+                    rf"换成(.+?)(?:[，。\s]|$)",
+                    rf"改成(.+?)(?:[，。\s]|$)",
+                ]
+                new_food_name = None
+                for pat in replace_patterns:
+                    m = re.search(pat, feedback)
+                    if m:
+                        new_food_name = m.group(1).strip()
+                        break
+
+                if new_food_name and day_idx < len(weekly):
+                    meals = weekly[day_idx].get("meals", {})
+                    target_meal = meals.get(meal_key)
+                    if target_meal and target_meal.get("foods"):
+                        old_food = target_meal["foods"][0]
+                        old_cal = str(old_food.get("calories", ""))
+                        target_meal["foods"] = [{
+                            "name": new_food_name,
+                            "amount": "1 份",
+                            "calories": old_cal,
+                            "note": f"根据你的偏好替换：{new_food_name}",
+                        }]
+                return diet
+
+        return diet
+
+    def _confirm_diet(self):
+        """确认饮食计划生效"""
+        self._diet_confirmed = True
+        if self._review_bar_frame and self._review_bar_frame.winfo_exists():
+            self._review_bar_frame.destroy()
+        self._review_bar_frame = None
+        self.status_label.config(text="饮食计划已确认，开始打卡吧！", fg=Colors.SUCCESS)
+        if self.current_diet:
+            self._render_diet(self.current_diet)
 
     def _do_generate_diet(self):
         """生成饮食计划"""
@@ -206,7 +524,8 @@ class DietView:
             self.auth.db.save_diet(user_id, diet_json)
 
             self.generate_btn.config(state="normal")
-            self.status_label.config(text="饮食计划已生成并保存", fg=Colors.SUCCESS)
+            self.status_label.config(text="饮食计划已生成 — 请审核确认后开始打卡", fg=Colors.GOLD_PRIMARY)
+            self._diet_confirmed = False  # 进入审核模式
             self._render_diet(diet)
             return True
         except Exception as e:
@@ -218,6 +537,9 @@ class DietView:
         """渲染饮食计划（带日期选择器 + 每餐打卡）"""
         for widget in self.diet_area.winfo_children():
             widget.destroy()
+
+        # 审核栏（未确认时显示）
+        self._render_diet_review_bar()
 
         overview = diet["overview"]
         is_muscle_gain = overview.get("goal") == "增肌"
@@ -610,6 +932,11 @@ class DietView:
 
     def _handle_diet_checkin(self, meal_key: str, date_str: str, user_id: int):
         """处理饮食打卡"""
+        # 审核模式：未确认计划前不允许打卡
+        if not self._diet_confirmed:
+            messagebox.showinfo("饮食审核中", "请先确认使用此饮食计划后，再开始打卡。\n\n你可以在上方提出修改建议，或直接点击「确认使用此饮食计划」。")
+            return
+
         checkin_ok = False
         try:
             success, msg, is_checked_in = self.auth.db.toggle_diet_checkin(
@@ -723,6 +1050,7 @@ class DietView:
         self.selected_day_index = 0
         self._pending_new_week = False
         self._week_complete_shown = False
+        self._diet_confirmed = False  # 新周进入审核模式
 
         # 重新生成饮食计划
         self._do_generate_diet()
@@ -871,6 +1199,7 @@ class DietView:
 
     def show(self):
         self.frame.pack(fill="both", expand=True)
+        self._llm_diet = LLMAdapter(db=self.auth.db)  # 刷新 LLM 配置
         user_id = self.auth.get_current_user_id()
         latest = self.auth.db.get_latest_diet(user_id)
         if latest:

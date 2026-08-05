@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import Colors, Fonts, PADDING_LARGE, PADDING_MEDIUM, PADDING_SMALL
 from engine.plan_generator import PlanGenerator
 from engine.exporter import Exporter
+from engine.llm_adapter import LLMAdapter
 from views.scrolled_frame import ScrolledFrame
 
 
@@ -39,6 +40,8 @@ class PlanView:
         self._main_view = None            # MainView 引用，用于页面导航
         self._plan_confirmed = False      # 计划是否已确认（审核模式）
         self._review_bar_frame = None     # 审核栏引用，用于刷新时移除
+        self._use_llm = False             # 是否使用 LLM 智能调整
+        self._llm = LLMAdapter()          # LLM 适配器实例
 
         self.frame = tk.Frame(parent, bg=Colors.BG_MAIN)
         self._build_ui()
@@ -137,6 +140,7 @@ class PlanView:
                 # 重置饮食的周一为本周一，与训练计划同步
                 self._diet_view.current_week_monday = None
                 self._diet_view._week_complete_shown = False
+                self._diet_view._diet_confirmed = False
                 diet_ok = self._diet_view._do_generate_diet()
                 if diet_ok:
                     self.status_label.config(text="计划 & 饮食均已生成并保存", fg=Colors.SUCCESS)
@@ -432,6 +436,47 @@ class PlanView:
         tk.Label(hint_row, text=" — 你可以提出修改建议，确认后再开始打卡",
                  font=Fonts.SMALL, fg=Colors.TEXT_SECONDARY, bg="#FFF8E1").pack(side="left")
 
+        # AI 智能调整开关（始终显示，未配置时给出引导）
+        self._llm = LLMAdapter(db=self.auth.db)
+        ai_row = tk.Frame(inner, bg="#FFF8E1")
+        ai_row.pack(fill="x", pady=(6, 0))
+
+        if self._llm.enabled:
+            self._use_llm_var = tk.BooleanVar(value=True)
+            self._use_llm = True
+            self._ai_cb = tk.Checkbutton(
+                ai_row,
+                text="💡 AI 智能调整（已启用 LLM，可理解自然语言需求）",
+                variable=self._use_llm_var,
+                font=Fonts.SMALL,
+                fg="#5D4037",
+                bg="#FFF8E1",
+                selectcolor="#FFF8E1",
+                activeforeground=Colors.GOLD_PRIMARY,
+                activebackground="#FFF8E1",
+                command=self._on_ai_toggle,
+            )
+            self._ai_cb.pack(side="left")
+        else:
+            tk.Label(
+                ai_row,
+                text="⚠️ 未配置 LLM，复杂自然语言需求（如“胸背一起练”）无法理解。",
+                font=Fonts.SMALL,
+                fg=Colors.ERROR,
+                bg="#FFF8E1",
+            ).pack(side="left")
+            tk.Button(
+                ai_row,
+                text="去设置配置",
+                font=Fonts.SMALL,
+                fg=Colors.BG_MAIN,
+                bg=Colors.GOLD_PRIMARY,
+                activebackground=Colors.GOLD_ACTIVE,
+                relief="flat", bd=0, cursor="hand2",
+                padx=10, pady=2,
+                command=self._go_to_settings,
+            ).pack(side="left", padx=(10, 0))
+
         # 反馈输入行
         input_row = tk.Frame(inner, bg="#FFF8E1")
         input_row.pack(fill="x", pady=(10, 8))
@@ -495,6 +540,95 @@ class PlanView:
             self.feedback_entry.insert(0, placeholder)
             self.feedback_entry.config(fg=Colors.TEXT_SECONDARY)
 
+    def _on_ai_toggle(self):
+        """AI 开关切换"""
+        self._use_llm = self._use_llm_var.get()
+
+    def _go_to_settings(self):
+        """跳转到设置页"""
+        if self._main_view:
+            try:
+                self._main_view._switch_page("settings")
+            except Exception:
+                pass
+
+    def _regenerate_plan_via_llm(self, body_data: dict, feedback: str,
+                                  exercises: list) -> tuple:
+        """
+        通过 LLM 重新生成训练计划。
+        返回 (plan_dict, True) 成功，或 (None, False) 失败需降级。
+        """
+        import json
+
+        # 提取当前计划的第一周（7天）作为参考
+        current_week = []
+        if self.current_plan and "weekly_schedule" in self.current_plan:
+            current_week = self.current_plan["weekly_schedule"][:7]
+
+        # 构建动作库摘要（只传名称和目标肌群，控制 token 消耗）
+        exercise_summary = []
+        for ex in exercises[:40]:  # 最多 40 个动作
+            exercise_summary.append({
+                "name": ex.get("name", ""),
+                "category": ex.get("category", ""),
+                "target": ex.get("target", ""),
+            })
+
+        system_prompt = (
+            "你是一位专业的健身教练。用户提供了当前训练计划和修改建议，"
+            "你需要返回调整后的7天训练计划JSON。\n\n"
+            "规则：\n"
+            "- 格式必须与给定结构严格一致\n"
+            "- 每天包含: weekday, type, tag, exercises[], note\n"
+            "- 每个动作包含: name(必须从动作库选择), sets, reps, rest_seconds, duration, note\n"
+            "- type 只能从: 力量, 有氧, 休息, 力量+有氧, 休息+柔韧 中选择\n"
+            "- 只能使用提供的动作库中的动作名称\n"
+            "- 只返回 JSON，不要其他文字"
+        )
+
+        user_prompt = (
+            f"用户身体数据：{json.dumps(body_data, ensure_ascii=False)}\n\n"
+            f"当前训练计划（第一周7天）：\n{json.dumps(current_week, ensure_ascii=False, indent=2)}\n\n"
+            f"可用动作库：\n{json.dumps(exercise_summary, ensure_ascii=False, indent=2)}\n\n"
+            f"用户反馈：{feedback}\n\n"
+            f"请返回调整后的7天训练计划JSON数组，每天一个元素。"
+        )
+
+        ok, content = self._llm.call(system_prompt, user_prompt, temperature=0.7)
+        if not ok:
+            return None, False
+
+        parsed = LLMAdapter.extract_json(content)
+        if not parsed:
+            return None, False
+
+        # LLM 可能返回纯数组或含 weekly_schedule 的对象
+        if isinstance(parsed, list):
+            new_week = parsed[:7]
+        elif isinstance(parsed, dict) and "weekly_schedule" in parsed:
+            new_week = parsed["weekly_schedule"][:7]
+        else:
+            return None, False
+
+        # 校验基本结构
+        if not isinstance(new_week, list) or len(new_week) == 0:
+            return None, False
+
+        # 用 LLM 返回的7天替换原计划第一周，再扩展为4周
+        full_plan = self.current_plan.copy() if self.current_plan else {}
+        full_schedule = list(new_week)
+        # 使用现有引擎的 _expand_to_4_weeks 扩展
+        try:
+            expanded = self.generator._expand_to_4_weeks(
+                new_week, body_data.get("goal", "减脂")
+            )
+            full_schedule = expanded
+        except Exception:
+            full_schedule = new_week  # 扩展失败则只用1周
+
+        full_plan["weekly_schedule"] = full_schedule
+        return full_plan, True
+
     def _regenerate_with_feedback(self):
         """根据用户反馈重新生成计划"""
         placeholder = "例：我想加入游泳 / 太累了降低强度 / 想多用哑铃训练..."
@@ -529,8 +663,21 @@ class PlanView:
             db_exercises = self.auth.db.get_exercises_for_plan()
             self.generator.set_exercise_library(db_exercises)
 
-            # 传入用户反馈
-            plan = self.generator.generate_weekly_plan(body_data, user_feedback=feedback)
+            # 判断使用 LLM 还是关键词匹配
+            plan = None
+            llm_used = False
+            if self._use_llm and self._llm.enabled:
+                self.status_label.config(text="AI 思考中...", fg=Colors.GOLD_PRIMARY)
+                self.frame.update_idletasks()
+                plan, llm_used = self._regenerate_plan_via_llm(body_data, feedback, db_exercises)
+
+            if plan is None:
+                # LLM 不可用或失败，降级到关键词匹配
+                if llm_used:
+                    self.status_label.config(text="AI 调整失败，已切换为关键词匹配", fg=Colors.WARNING)
+                    self.frame.update_idletasks()
+                plan = self.generator.generate_weekly_plan(body_data, user_feedback=feedback)
+
             self.current_plan = plan
             self.export_btn.config(state="normal")
 
@@ -547,7 +694,8 @@ class PlanView:
             self._checked_dates = set()
             self._load_checkin_status()
             self._render_plan(plan)
-            self.status_label.config(text="已根据建议重新生成，请再次审核", fg=Colors.GOLD_PRIMARY)
+            status_text = "已根据 AI 建议重新生成，请审核" if llm_used else "已根据建议重新生成，请再次审核"
+            self.status_label.config(text=status_text, fg=Colors.GOLD_PRIMARY)
         except Exception as e:
             self.generate_btn.config(state="normal")
             self.status_label.config(text="重新生成失败", fg=Colors.ERROR)
@@ -642,6 +790,7 @@ class PlanView:
         schedule = plan["weekly_schedule"]
         cal_dates = self._get_calendar_dates()
         for i, day in enumerate(schedule):
+            day = self._normalize_day(day)
             date_str = cal_dates[i] if i < len(cal_dates) else None
             is_checked = date_str in self._checked_dates if date_str else False
             is_today = self._is_today(date_str) if date_str else False
@@ -887,6 +1036,47 @@ class PlanView:
         except Exception as e:
             messagebox.showerror("打开失败", f"无法打开教学视频：{e}")
 
+    def _normalize_day(self, day: dict) -> dict:
+        """补全 day 字典的缺失字段，兼容历史数据或 LLM/关键词生成的精简结构"""
+        if not isinstance(day, dict):
+            day = {}
+        normalized = dict(day)
+
+        # 类型字段兼容
+        if not normalized.get("type"):
+            normalized["type"] = normalized.get("tag", "力量")
+        if not normalized.get("tag"):
+            normalized["tag"] = normalized.get("type", "力量")
+
+        # 标题和时长
+        if not normalized.get("title"):
+            tag = normalized.get("tag", "训练")
+            title_map = {
+                "胸背训练日": "胸背力量训练",
+                "肩腹训练日": "肩腹力量训练",
+                "腿部训练日": "腿部力量训练",
+                "游泳有氧": "游泳有氧训练",
+                "力量": "力量训练",
+                "有氧": "有氧训练",
+                "休息": "休息日",
+                "力量+有氧": "力量+有氧训练",
+                "休息+柔韧": "恢复柔韧训练",
+                "力量+柔韧": "力量+柔韧训练",
+            }
+            normalized["title"] = title_map.get(tag, f"{tag}训练")
+
+        if not normalized.get("duration"):
+            normalized["duration"] = "45-60分钟"
+
+        if not normalized.get("weekday"):
+            weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+            normalized["weekday"] = weekdays[0]
+
+        if "exercises" not in normalized:
+            normalized["exercises"] = []
+
+        return normalized
+
     def _render_day_card(self, day, day_index=0, date_str=None,
                           is_checked=False, is_today=False):
         """渲染单日卡片（含打卡功能）"""
@@ -1030,6 +1220,7 @@ class PlanView:
 
     def show(self):
         self.frame.pack(fill="both", expand=True)
+        self._llm = LLMAdapter(db=self.auth.db)  # 刷新 LLM 配置
         # 尝试加载最新计划
         user_id = self.auth.get_current_user_id()
         latest = self.auth.db.get_latest_plan(user_id)

@@ -210,6 +210,12 @@ class Database:
                 UNIQUE(user_id, date_str, meal_key)
             )
         """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS settings (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+        """)
 
         self.conn.commit()
 
@@ -1094,6 +1100,43 @@ class Database:
                 "DELETE FROM workout_log WHERE user_id = ? AND plan_id = ?",
                 (user_id, plan_id)
             )
+            self.conn.commit()
+            return True
+        except Exception:
+            return False
+
+    # ============================================================
+    # 全局设置（用于 LLM 配置等）
+    # ============================================================
+
+    def get_setting(self, key: str) -> Optional[str]:
+        """读取全局设置值"""
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute("SELECT value FROM settings WHERE key = ?", (key,))
+            row = cursor.fetchone()
+            return row[0] if row else None
+        except Exception:
+            return None
+
+    def set_setting(self, key: str, value: str) -> bool:
+        """写入或更新全局设置值"""
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                (key, value)
+            )
+            self.conn.commit()
+            return True
+        except Exception:
+            return False
+
+    def delete_setting(self, key: str) -> bool:
+        """删除指定全局设置"""
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute("DELETE FROM settings WHERE key = ?", (key,))
             self.conn.commit()
             return True
         except Exception:

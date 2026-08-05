@@ -19,6 +19,7 @@ from views.plan_view import PlanView
 from views.diet_view import DietView
 from views.exercise_view import ExerciseView
 from views.history_view import HistoryView
+from views.settings_view import SettingsView
 
 
 class MainView:
@@ -31,6 +32,7 @@ class MainView:
         {"key": "diet", "label": "饮食推荐", "icon": "🍽"},
         {"key": "exercise", "label": "动作库", "icon": "📖"},
         {"key": "history", "label": "历史记录", "icon": "📂"},
+        {"key": "settings", "label": "设置", "icon": "⚙️"},
     ]
 
     def __init__(self, parent: tk.Tk, auth_manager, on_logout):
@@ -223,6 +225,8 @@ class MainView:
             page = ExerciseView(inner, self.auth)
         elif key == "history":
             page = HistoryView(inner, self.auth)
+        elif key == "settings":
+            page = SettingsView(inner, self.auth)
         else:
             return None
 
