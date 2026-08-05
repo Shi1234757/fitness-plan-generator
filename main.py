@@ -7,10 +7,30 @@ import tkinter as tk
 from tkinter import messagebox
 import os
 import sys
+import ctypes
 
 # 确保模块查找路径正确
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE_DIR)
+
+# ============================================================
+# Windows DPI 感知（启动即启用，解决高 DPI 模糊问题）
+# ============================================================
+def _enable_dpi_awareness():
+    """启用 Windows DPI 感知，避免高分辨率屏幕下界面模糊/错位"""
+    if sys.platform != "win32":
+        return
+    try:
+        # 尝试 SetProcessDpiAwareness (Windows 8.1+)
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        try:
+            # 回退方案 (Windows Vista/7)
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+_enable_dpi_awareness()
 
 from config import (
     APP_NAME, APP_VERSION,
@@ -37,8 +57,8 @@ class App:
         # 窗口居中
         self._center_window()
 
-        # 禁止最大化（可选，保持设计尺寸）
-        # self.root.resizable(True, True)
+        # 响应式布局：绑定窗口大小变化
+        self.root.bind("<Configure>", self._on_window_resize)
 
         # 页面实例（延迟注册，先定义顺序）
         self.login_view = None
@@ -56,14 +76,33 @@ class App:
         if messagebox.askyesno("退出确认", "确定要退出健身计划生成器吗？"):
             self.root.destroy()
 
+    def _on_window_resize(self, event):
+        """窗口大小变化时通知主面板更新侧边栏宽度"""
+        # 仅响应根窗口本身的尺寸变化（忽略子widget冒泡的Configure事件）
+        if event.widget is not self.root:
+            return
+        if not self.main_view:
+            return
+        # 用 root 的真实宽度（最大化/全屏时也会正确获取）
+        real_w = self.root.winfo_width()
+        if real_w > 100:  # 忽略极小值（窗口初始化时的中间状态）
+            self.main_view._on_resize(real_w)
+
     def _center_window(self):
         """将窗口居中到屏幕"""
         self.root.update_idletasks()
         screen_w = self.root.winfo_screenwidth()
         screen_h = self.root.winfo_screenheight()
-        x = (screen_w - WINDOW_WIDTH) // 2
-        y = (screen_h - WINDOW_HEIGHT) // 2
-        self.root.geometry(f"{WINDOW_WIDTH}x{WINDOW_HEIGHT}+{x}+{y}")
+        # 使用当前窗口的真实尺寸
+        cur_w = self.root.winfo_width()
+        cur_h = self.root.winfo_height()
+        if cur_w <= 1:
+            cur_w = WINDOW_WIDTH
+        if cur_h <= 1:
+            cur_h = WINDOW_HEIGHT
+        x = (screen_w - cur_w) // 2
+        y = (screen_h - cur_h) // 2
+        self.root.geometry(f"{cur_w}x{cur_h}+{x}+{y}")
 
     # ============================================================
     # 页面切换
@@ -107,8 +146,7 @@ class App:
         self._show_main()
 
     def _show_main(self):
-        """显示主面板（占位，阶段三完善）"""
-        # 临时主面板，后续替换为完整 MainView
+        """显示主面板"""
         from views.main_view import MainView
         self.main_view = MainView(
             self.root,
@@ -116,6 +154,9 @@ class App:
             on_logout=self._on_logout,
         )
         self.main_view.show()
+        # 主动同步一次侧边栏宽度（处理全屏/最大化窗口的情况）
+        self.root.update_idletasks()
+        self.main_view._on_resize(self.root.winfo_width())
 
     def _on_logout(self):
         """退出登录"""
@@ -128,7 +169,6 @@ class App:
             self.main_view = None
 
         self.root.title(f"{APP_NAME} v{APP_VERSION}")
-        self.root.geometry(f"{WINDOW_WIDTH}x{WINDOW_HEIGHT}")
         self._center_window()
         self._show_login()
 

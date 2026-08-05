@@ -434,9 +434,11 @@ class Database:
     # ============================================================
 
     def save_plan(self, user_id: int, plan_data: str) -> tuple[bool, str]:
-        """保存训练计划"""
+        """保存训练计划（清空旧记录，仅保留最新版本）"""
         try:
             cursor = self.conn.cursor()
+            # 删除该用户所有旧计划，确保仅保留最新版本
+            cursor.execute("DELETE FROM plans WHERE user_id = ?", (user_id,))
             now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             cursor.execute(
                 "INSERT INTO plans (user_id, plan_data, created_at) VALUES (?, ?, ?)",
@@ -483,9 +485,11 @@ class Database:
     # ============================================================
 
     def save_diet(self, user_id: int, diet_data: str) -> tuple[bool, str]:
-        """保存饮食推荐"""
+        """保存饮食推荐（清空旧记录，仅保留最新版本）"""
         try:
             cursor = self.conn.cursor()
+            # 删除该用户所有旧饮食计划，确保仅保留最新版本
+            cursor.execute("DELETE FROM diets WHERE user_id = ?", (user_id,))
             now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             cursor.execute(
                 "INSERT INTO diets (user_id, diet_data, created_at) VALUES (?, ?, ?)",

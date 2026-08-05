@@ -1,0 +1,593 @@
+"""
+PostgreSQL 数据库适配器
+实现与 database.Database 完全相同的接口，支持数据持久化到 PostgreSQL。
+当 config.DB_TYPE = "postgresql" 时自动使用此适配器。
+"""
+
+import hashlib
+import json
+from datetime import datetime
+import sys
+import os
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from config import PG_HOST, PG_PORT, PG_USER, PG_PASSWORD, PG_DBNAME
+
+PASSWORD_SALT = "fitness_plan_gen_2024"
+
+
+def hash_password(password: str) -> str:
+    """对密码进行 SHA-256 + salt 哈希"""
+    salted = password + PASSWORD_SALT
+    return hashlib.sha256(salted.encode("utf-8")).hexdigest()
+
+
+class PostgresDatabase:
+    """PostgreSQL 数据库管理类，接口与 SQLite Database 完全一致"""
+
+    def __init__(self,
+                 host: str = PG_HOST,
+                 port: int = PG_PORT,
+                 user: str = PG_USER,
+                 password: str = PG_PASSWORD,
+                 dbname: str = PG_DBNAME):
+        try:
+            import psycopg2
+            import psycopg2.extras
+        except ImportError:
+            raise ImportError(
+                "缺少 psycopg2 包。请运行: pip install psycopg2-binary"
+            )
+
+        self.conn = psycopg2.connect(
+            host=host, port=port, user=user,
+            password=password, dbname=dbname
+        )
+        self.conn.autocommit = False
+        self._create_tables()
+        self._seed_exercises()
+
+    # ============================================================
+    # 建表
+    # ============================================================
+
+    def _create_tables(self):
+        cursor = self.conn.cursor()
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id          SERIAL PRIMARY KEY,
+                username    VARCHAR(50) NOT NULL UNIQUE,
+                password    VARCHAR(128) NOT NULL,
+                created_at  TIMESTAMP NOT NULL DEFAULT NOW()
+            )
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS body_info (
+                id              SERIAL PRIMARY KEY,
+                user_id         INTEGER NOT NULL UNIQUE REFERENCES users(id),
+                height          DOUBLE PRECISION,
+                weight          DOUBLE PRECISION,
+                age             INTEGER,
+                gender          VARCHAR(10) DEFAULT '男',
+                deficit_level   VARCHAR(10) DEFAULT '标准',
+                goal            VARCHAR(10) DEFAULT '减脂',
+                intensity_level VARCHAR(10) DEFAULT '标准',
+                occupation      VARCHAR(100),
+                activity_level  VARCHAR(50),
+                updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+            )
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS plans (
+                id          SERIAL PRIMARY KEY,
+                user_id     INTEGER NOT NULL REFERENCES users(id),
+                plan_data   TEXT    NOT NULL,
+                created_at  TIMESTAMP NOT NULL DEFAULT NOW()
+            )
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS diets (
+                id          SERIAL PRIMARY KEY,
+                user_id     INTEGER NOT NULL REFERENCES users(id),
+                diet_data   TEXT    NOT NULL,
+                created_at  TIMESTAMP NOT NULL DEFAULT NOW()
+            )
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS exercises (
+                id              SERIAL PRIMARY KEY,
+                name            VARCHAR(100) NOT NULL,
+                target_muscle   VARCHAR(100) NOT NULL,
+                description     TEXT NOT NULL,
+                steps           TEXT NOT NULL,
+                safety_tips     TEXT NOT NULL,
+                category        VARCHAR(50) NOT NULL,
+                is_builtin      INTEGER NOT NULL DEFAULT 0,
+                user_id         INTEGER REFERENCES users(id),
+                created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+            )
+        """)
+
+        self.conn.commit()
+
+    # ============================================================
+    # 内置动作数据初始化
+    # ============================================================
+
+    def _seed_exercises(self):
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT COUNT(*) FROM exercises WHERE is_builtin = 1")
+        count = cursor.fetchone()[0]
+        if count > 0:
+            return
+
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        exercises = [
+            ("深蹲", "股四头肌、臀大肌",
+             "深蹲是健身的基石动作，能全面锻炼下肢力量与核心稳定性。",
+             "1. 双脚与肩同宽，脚尖微朝外\n2. 挺胸收腹，核心收紧\n3. 像坐椅子一样下蹲，膝盖方向与脚尖一致\n4. 大腿与地面平行后，发力站起\n5. 全程保持背部挺直",
+             "膝盖不要超过脚尖过多；下背不要弓起；重量过大时使用深蹲架保护。",
+             "力量"),
+            ("硬拉", "竖脊肌、臀大肌、腘绳肌",
+             "硬拉是发展后链力量的王牌动作，能强化整个背部、臀部和腿部。",
+             "1. 双脚与髋同宽，杠铃在脚掌正上方\n2. 屈髋屈膝握住杠铃，背部挺直\n3. 核心收紧，挺胸，肩胛骨后收\n4. 同时伸髋伸膝，将杠铃沿小腿拉起\n5. 站直后稍作停顿，控制下放",
+             "全程保持下背挺直，不要弓腰；初学先用轻重量感受发力；拉起时不要过度后仰。",
+             "力量"),
+            ("卧推", "胸大肌、三角肌前束、肱三头肌",
+             "卧推是发展上肢推力的经典动作，主要锻炼胸部肌肉。",
+             "1. 仰卧在平板凳上，双脚踩实地面\n2. 握住杠铃，手距略宽于肩\n3. 将杠铃从架上取下，置于胸口正上方\n4. 缓慢下放至胸口轻触，肘部与身体约呈45°\n5. 发力将杠铃推回起始位置",
+             "务必使用保护架或有伙伴保护；不要反弹杠铃；手腕保持中立位。",
+             "力量"),
+            ("引体向上", "背阔肌、肱二头肌",
+             "引体向上是衡量上肢拉力水平的黄金标准动作。",
+             "1. 双手正握单杠，手距略宽于肩\n2. 核心收紧，身体保持稳定（不晃动）\n3. 背部发力，将身体向上拉起\n4. 下巴超过单杠后，控制下放\n5. 最低点时手臂不完全放松",
+             "不要借力晃身（Kipping除外）；下落时控制速度不要猛降；肩关节有问题者谨慎进行。",
+             "力量"),
+            ("俯卧撑", "胸大肌、三角肌前束、肱三头肌",
+             "俯卧撑是最基础的自重推力训练，随时随地可做。",
+             "1. 双手略宽于肩，身体呈一条直线\n2. 核心收紧，臀部不下垂不翘起\n3. 屈肘缓慢下降，胸口接近地面\n4. 肘部与身体约呈45°，不要外展\n5. 发力推回起始位置",
+             "腰部不要塌陷；手腕不舒服可改用拳握或俯卧撑架；膝盖着地降低难度。",
+             "力量"),
+            ("哑铃弯举", "肱二头肌",
+             "哑铃弯举是最经典的手臂训练动作，塑造肱二头肌线条。",
+             "1. 自然站立，双手各持哑铃于体侧\n2. 大臂固定不动，仅前臂弯举\n3. 将哑铃弯举至肩前，顶峰收缩1秒\n4. 缓慢下放，控制离心阶段\n5. 交替或同时进行均可",
+             "不要借力晃身；大臂保持固定；选择合适重量，避免代偿。",
+             "力量"),
+            ("哑铃推举", "三角肌、肱三头肌",
+             "哑铃推举是锻炼肩膀的王牌动作，打造立体肩部线条。",
+             "1. 坐于凳上，靠背支撑，双手持哑铃于肩侧\n2. 掌心朝前，核心收紧\n3. 将哑铃向上推起，直到手臂接近伸直\n4. 顶端稍停，控制下放\n5. 全程感受肩部发力",
+             "不要拱腰借力；下放时不要过低超过肩膀高度；肩关节有伤用轻重量。",
+             "力量"),
+            ("平板支撑", "核心肌群",
+             "平板支撑是锻炼核心稳定性的顶级自重动作。",
+             "1. 俯卧，用前臂和脚尖支撑身体\n2. 肘部在肩膀正下方\n3. 身体从头到脚保持一条直线\n4. 核心收紧，保持正常呼吸\n5. 坚持30-60秒，逐渐增加时长",
+             "腰部不要塌陷或拱起；不要憋气；感觉腰疼立即停止。",
+             "力量"),
+            ("臀桥", "臀大肌、腘绳肌",
+             "臀桥是激活臀部、改善臀型的核心动作。",
+             "1. 仰卧，双膝弯曲，双脚平踩地面\n2. 手臂放在身体两侧，掌心朝下\n3. 收紧臀部，将髋部向上推起\n4. 身体从肩到膝呈一条直线\n5. 顶峰收缩2秒，缓慢下放",
+             "不要过度伸展下背；发力点集中在臀部而非腰部；可单腿进阶增加难度。",
+             "力量"),
+            ("卷腹", "腹直肌",
+             "卷腹是锻炼腹部最安全的动作之一，比仰卧起坐更保护腰椎。",
+             "1. 仰卧，双膝弯曲，双脚平踩地面\n2. 双手轻放耳侧或交叉于胸前\n3. 呼气，上背部离地卷起\n4. 感受腹肌收缩，下背部始终贴地\n5. 吸气缓慢回到起始位置",
+             "不要用手猛拉头部；下背部保持贴地；颈部放松不要过度前伸。",
+             "力量"),
+            ("保加利亚分腿蹲", "股四头肌、臀大肌",
+             "保加利亚分腿蹲能有效纠正左右腿力量不平衡，强化稳定肌群。",
+             "1. 后脚搭在凳子边缘，前脚向前跨一步\n2. 保持上半身直立，核心收紧\n3. 屈前膝缓慢下蹲，后膝接近地面\n4. 前脚后跟发力推回起始位置\n5. 完成一侧后换腿",
+             "前膝不要过度超过脚尖；保持平衡可手扶墙壁辅助；选择平坦稳固的凳子。",
+             "力量"),
+            ("哑铃划船", "背阔肌、菱形肌",
+             "哑铃划船能有效加厚背部，改善圆肩驼背体态。",
+             "1. 左手持哑铃，右手撑凳，左膝跪凳\n2. 背部挺直与地面接近平行\n3. 哑铃从最低点向腰部方向拉起\n4. 感受背部挤压，顶峰收缩1秒\n5. 缓慢下放至手臂伸直",
+             "保持背部挺直不要弓腰；拉动时不要过度旋转躯干；先轻重量学会背部发力感。",
+             "力量"),
+            ("三头臂屈伸", "肱三头肌",
+             "臂屈伸是锻炼手臂后侧的最佳动作之一，消除拜拜肉。",
+             "1. 坐于凳边，双手撑凳缘，手指朝前\n2. 臀部离开凳子，身体悬空\n3. 屈肘缓慢下降，手臂约呈90°\n4. 肱三头肌发力将身体推回\n5. 全程保持背部贴近凳子",
+             "不要下降过深以免肩关节压力过大；手指朝前减少手腕压力；进阶可垫高双脚。",
+             "力量"),
+            ("开合跳", "全身有氧",
+             "开合跳是高效的热身动作，能快速提升心率进入运动状态。",
+             "1. 双脚并拢站立，双臂自然放于体侧\n2. 跳起，双脚打开略宽于肩，双手在头顶击掌\n3. 再次跳起，恢复起始姿势\n4. 保持节奏，持续30-60秒\n5. 落地时膝盖微屈缓冲",
+             "穿缓冲好的鞋子进行；落地轻一些保护膝盖；膝关节不适者改为低冲击版。",
+             "有氧"),
+            ("波比跳", "全身有氧",
+             "波比跳是最全面的燃脂动作，集深蹲、俯卧撑、跳跃于一体。",
+             "1. 站立，下蹲双手撑地\n2. 双脚向后跳至俯卧撑姿势\n3. 做一个俯卧撑（可选）\n4. 双脚跳回手旁\n5. 垂直向上跳起，手臂上举",
+             "初学者可省略俯卧撑和跳跃；注意落地缓冲；心率过高时及时休息。",
+             "有氧"),
+            ("高抬腿", "全身有氧",
+             "高抬腿是提升心率和腿部爆发力的高效动作。",
+             "1. 自然站立，核心收紧\n2. 原地快速交替抬膝，大腿尽量与地面平行\n3. 配合摆臂，保持节奏\n4. 每次持续30-45秒",
+             "保持上半身稳定不要过度后仰；落地轻一些；场地要平坦无障碍。",
+             "有氧"),
+            ("登山跑", "核心、有氧",
+             "登山跑同时锻炼核心稳定性和心肺功能。",
+             "1. 俯卧撑起始姿势，手腕在肩下方\n2. 核心收紧，身体呈直线\n3. 交替将膝盖向胸口方向快速提拉\n4. 保持节奏，持续30-45秒",
+             "臀部不要翘起或下沉；保持核心全程收紧；手腕不舒服可用拳握方式。",
+             "有氧"),
+            ("弓步行走", "股四头肌、臀大肌",
+             "弓步行走是功能性训练动作，提升腿部力量和平衡能力。",
+             "1. 自然站立，双手叉腰或持哑铃\n2. 向前跨一大步，后膝降至接近地面\n3. 双膝均呈约90°\n4. 前脚发力，后脚向前迈出下一步\n5. 像走路一样交替向前",
+             "前膝不要超过脚尖过多；保持上半身直立；步幅不宜过大以免失去平衡。",
+             "力量"),
+            ("侧平举", "三角肌中束",
+             "侧平举是打造宽阔肩膀的必备动作，增加肩部宽度。",
+             "1. 双脚与肩同宽，双手持轻重量哑铃于体侧\n2. 微屈肘，核心收紧\n3. 将哑铃从体侧向上平举至与肩同高\n4. 顶峰稍停，控制下放\n5. 不要借力晃动身体",
+             "使用轻重量，注重肌肉感受；不要耸肩上提（避免斜方肌代偿）；动作速度慢而稳。",
+             "力量"),
+            ("拉伸-腿后侧", "腘绳肌",
+             "训练后拉伸腘绳肌，有助于恢复和增加柔韧性。",
+             "1. 坐在地上，一腿伸直一腿弯曲\n2. 身体前倾，双手伸向伸直腿的脚尖\n3. 感受到腿后侧牵拉感\n4. 保持15-30秒，自然呼吸\n5. 换腿重复",
+             "不要弹震式拉伸；感到牵拉即可不要剧痛；保持呼吸不要憋气。",
+             "柔韧"),
+            ("拉伸-胸部", "胸大肌",
+             "训练后拉伸胸肌，改善圆肩体态。",
+             "1. 站立，双手在背后交握\n2. 手臂伸直，缓慢向上抬起\n3. 感受胸部前侧的拉伸感\n4. 保持15-30秒，自然呼吸",
+             "不要过度用力导致肩膀不适；保持身体直立不前倾。",
+             "柔韧"),
+            ("拉伸-背部", "背阔肌、竖脊肌",
+             "训练后放松背部肌群，缓解训练后的紧张感。",
+             "1. 双手扶墙或固定物，与肩同高\n2. 向后迈步，身体前倾\n3. 背部挺直，感受背部和侧腰拉伸\n4. 保持15-30秒，自然呼吸",
+             "保持下背不弓起；拉伸力度适中；配合呼吸加深拉伸效果。",
+             "柔韧"),
+            ("拉伸-大腿前侧", "股四头肌",
+             "训练后拉伸大腿前侧，预防肌肉紧张。",
+             "1. 站立，一手扶墙保持平衡\n2. 另一手握住同侧脚踝\n3. 将脚跟拉向臀部\n4. 双膝并拢，感受大腿前侧拉伸\n5. 保持15-30秒，换腿",
+             "不要强行拉拽；膝盖不适者谨慎；身体保持直立不前倾。",
+             "柔韧"),
+            ("跳绳", "全身有氧",
+             "跳绳是燃脂效率最高的有氧运动之一，方便快捷。",
+             "1. 握住跳绳手柄，绳子置于身后\n2. 手腕发力摇绳，不要大幅度挥臂\n3. 双脚并拢，用前脚掌轻盈落地\n4. 膝盖微屈缓冲，不要跳太高\n5. 保持节奏，持续3-5分钟为一组",
+             "穿缓冲好的鞋在平坦地面进行；膝盖不适者减少时长或选低冲击替代；绳子长度调整到脚踩绳子中间时手柄到腋下高度。",
+             "有氧"),
+            ("俄罗斯转体", "腹斜肌、核心",
+             "俄罗斯转体有效锻炼腹部两侧，塑造腰部线条。",
+             "1. 坐在地上，双膝弯曲，脚离地（或踩地降低难度）\n2. 身体后仰约45°，保持背部挺直\n3. 双手握拳或持轻重量，左右旋转躯干\n4. 动作缓慢有控制，感受腹斜肌发力",
+             "不要只动手臂不转躯干；下背部保持挺直；有腰椎间盘问题者谨慎。",
+             "力量"),
+            ("超人式", "竖脊肌、臀大肌",
+             "超人式是强化下背部的安全动作，改善腰背健康。",
+             "1. 俯卧，双臂向前伸直，双腿向后伸直\n2. 同时抬起双臂、胸部和双腿\n3. 在最高点保持1-2秒\n4. 缓慢下放回到起始位置",
+             "不要过度仰头；抬起高度适中即可不用过高；动作缓慢感受背部发力。",
+             "力量"),
+            ("拉伸-髋屈肌", "髋屈肌",
+             "长时间久坐导致髋屈肌紧张，此拉伸有助于缓解。",
+             "1. 单膝跪地，另一脚在前呈弓步\n2. 保持上半身直立\n3. 将髋部向前推，感受后腿髋部前侧的拉伸\n4. 保持15-30秒，换腿",
+             "不要弓腰；前膝不要超过脚尖；在后膝下垫软垫保护。",
+             "柔韧"),
+        ]
+
+        for ex in exercises:
+            cursor.execute("""
+                INSERT INTO exercises
+                    (name, target_muscle, description, steps, safety_tips, category, is_builtin, user_id, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, 1, NULL, %s)
+            """, (*ex, now))
+
+        self.conn.commit()
+
+    # ============================================================
+    # 用户操作
+    # ============================================================
+
+    def register_user(self, username: str, password: str) -> tuple:
+        username = username.strip()
+        if not username or not password:
+            return False, "用户名和密码不能为空"
+        if len(username) < 2:
+            return False, "用户名至少需要2个字符"
+        if len(password) < 4:
+            return False, "密码至少需要4个字符"
+
+        try:
+            cursor = self.conn.cursor()
+            hashed = hash_password(password)
+            cursor.execute(
+                "INSERT INTO users (username, password) VALUES (%s, %s)",
+                (username, hashed)
+            )
+            self.conn.commit()
+            return True, "注册成功，请登录"
+        except Exception:
+            self.conn.rollback()
+            return False, "该用户名已被注册，请换一个"
+
+    def verify_login(self, username: str, password: str) -> tuple:
+        username = username.strip()
+        if not username or not password:
+            return False, "请输入用户名和密码", None
+
+        cursor = self.conn.cursor()
+        hashed = hash_password(password)
+        cursor.execute(
+            "SELECT id, username, created_at FROM users WHERE username = %s AND password = %s",
+            (username, hashed)
+        )
+        row = cursor.fetchone()
+        if row:
+            user_info = {
+                "id": row[0], "username": row[1],
+                "created_at": row[2].strftime("%Y-%m-%d %H:%M:%S") if row[2] else ""
+            }
+            return True, "登录成功", user_info
+        else:
+            return False, "用户名或密码错误", None
+
+    # ============================================================
+    # 动作库查询
+    # ============================================================
+
+    def get_exercises_for_plan(self) -> list:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT name, target_muscle, description, safety_tips, category "
+            "FROM exercises ORDER BY category, target_muscle"
+        )
+        return [
+            {"name": r[0], "target_muscle": r[1], "description": r[2],
+             "safety_tips": r[3], "category": r[4]}
+            for r in cursor.fetchall()
+        ]
+
+    # ============================================================
+    # 身体信息操作
+    # ============================================================
+
+    def save_body_info(self, user_id: int, height: float, weight: float,
+                       age: int, gender: str, deficit_level: str,
+                       goal: str, occupation: str, activity_level: str,
+                       intensity_level: str = None) -> tuple:
+        try:
+            cursor = self.conn.cursor()
+            if intensity_level is None:
+                intensity_level = deficit_level
+
+            cursor.execute("SELECT id FROM body_info WHERE user_id = %s", (user_id,))
+            existing = cursor.fetchone()
+
+            if existing:
+                cursor.execute("""
+                    UPDATE body_info
+                    SET height=%s, weight=%s, age=%s, gender=%s, deficit_level=%s,
+                        goal=%s, intensity_level=%s, occupation=%s, activity_level=%s,
+                        updated_at=NOW()
+                    WHERE user_id=%s
+                """, (height, weight, age, gender, deficit_level, goal,
+                      intensity_level, occupation, activity_level, user_id))
+            else:
+                cursor.execute("""
+                    INSERT INTO body_info
+                        (user_id, height, weight, age, gender, deficit_level,
+                         goal, intensity_level, occupation, activity_level)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """, (user_id, height, weight, age, gender, deficit_level,
+                      goal, intensity_level, occupation, activity_level))
+
+            self.conn.commit()
+            return True, "身体信息保存成功"
+        except Exception as e:
+            self.conn.rollback()
+            return False, f"保存失败：{e}"
+
+    def get_body_info(self, user_id: int) -> dict | None:
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT * FROM body_info WHERE user_id = %s", (user_id,))
+        row = cursor.fetchone()
+        if row:
+            cols = [desc[0] for desc in cursor.description]
+            info = dict(zip(cols, row))
+            # 转换时间戳为字符串
+            if info.get("updated_at"):
+                info["updated_at"] = info["updated_at"].strftime("%Y-%m-%d %H:%M:%S")
+            return info
+        return None
+
+    # ============================================================
+    # 训练计划操作
+    # ============================================================
+
+    def save_plan(self, user_id: int, plan_data: str) -> tuple:
+        try:
+            cursor = self.conn.cursor()
+            # 删除该用户所有旧计划，确保仅保留最新版本
+            cursor.execute("DELETE FROM plans WHERE user_id = %s", (user_id,))
+            cursor.execute(
+                "INSERT INTO plans (user_id, plan_data) VALUES (%s, %s)",
+                (user_id, plan_data)
+            )
+            self.conn.commit()
+            return True, "计划保存成功"
+        except Exception as e:
+            self.conn.rollback()
+            return False, f"保存失败：{e}"
+
+    def get_user_plans(self, user_id: int) -> list:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT * FROM plans WHERE user_id = %s ORDER BY created_at DESC",
+            (user_id,)
+        )
+        cols = [desc[0] for desc in cursor.description]
+        results = []
+        for row in cursor.fetchall():
+            d = dict(zip(cols, row))
+            if d.get("created_at"):
+                d["created_at"] = d["created_at"].strftime("%Y-%m-%d %H:%M:%S")
+            results.append(d)
+        return results
+
+    def get_latest_plan(self, user_id: int) -> dict | None:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT * FROM plans WHERE user_id = %s ORDER BY created_at DESC LIMIT 1",
+            (user_id,)
+        )
+        row = cursor.fetchone()
+        if row:
+            cols = [desc[0] for desc in cursor.description]
+            d = dict(zip(cols, row))
+            if d.get("created_at"):
+                d["created_at"] = d["created_at"].strftime("%Y-%m-%d %H:%M:%S")
+            return d
+        return None
+
+    def delete_plan(self, plan_id: int, user_id: int) -> tuple:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "DELETE FROM plans WHERE id = %s AND user_id = %s",
+            (plan_id, user_id)
+        )
+        self.conn.commit()
+        if cursor.rowcount > 0:
+            return True, "计划已删除"
+        return False, "计划不存在"
+
+    # ============================================================
+    # 饮食推荐操作
+    # ============================================================
+
+    def save_diet(self, user_id: int, diet_data: str) -> tuple:
+        try:
+            cursor = self.conn.cursor()
+            # 删除该用户所有旧饮食计划，确保仅保留最新版本
+            cursor.execute("DELETE FROM diets WHERE user_id = %s", (user_id,))
+            cursor.execute(
+                "INSERT INTO diets (user_id, diet_data) VALUES (%s, %s)",
+                (user_id, diet_data)
+            )
+            self.conn.commit()
+            return True, "食谱保存成功"
+        except Exception as e:
+            self.conn.rollback()
+            return False, f"保存失败：{e}"
+
+    def get_latest_diet(self, user_id: int) -> dict | None:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT * FROM diets WHERE user_id = %s ORDER BY created_at DESC LIMIT 1",
+            (user_id,)
+        )
+        row = cursor.fetchone()
+        if row:
+            cols = [desc[0] for desc in cursor.description]
+            d = dict(zip(cols, row))
+            if d.get("created_at"):
+                d["created_at"] = d["created_at"].strftime("%Y-%m-%d %H:%M:%S")
+            return d
+        return None
+
+    # ============================================================
+    # 动作库操作
+    # ============================================================
+
+    def get_all_exercises(self) -> list:
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT * FROM exercises ORDER BY category, name")
+        cols = [desc[0] for desc in cursor.description]
+        results = []
+        for row in cursor.fetchall():
+            d = dict(zip(cols, row))
+            if d.get("created_at"):
+                d["created_at"] = d["created_at"].strftime("%Y-%m-%d %H:%M:%S")
+            results.append(d)
+        return results
+
+    def get_builtin_exercises(self) -> list:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT * FROM exercises WHERE is_builtin = 1 ORDER BY category, name"
+        )
+        cols = [desc[0] for desc in cursor.description]
+        results = []
+        for row in cursor.fetchall():
+            d = dict(zip(cols, row))
+            if d.get("created_at"):
+                d["created_at"] = d["created_at"].strftime("%Y-%m-%d %H:%M:%S")
+            results.append(d)
+        return results
+
+    def get_user_exercises(self, user_id: int) -> list:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT * FROM exercises WHERE is_builtin = 0 AND user_id = %s ORDER BY name",
+            (user_id,)
+        )
+        cols = [desc[0] for desc in cursor.description]
+        results = []
+        for row in cursor.fetchall():
+            d = dict(zip(cols, row))
+            if d.get("created_at"):
+                d["created_at"] = d["created_at"].strftime("%Y-%m-%d %H:%M:%S")
+            results.append(d)
+        return results
+
+    def add_user_exercise(self, user_id: int, name: str, target_muscle: str,
+                          description: str, steps: str, safety_tips: str,
+                          category: str) -> tuple:
+        if not name.strip() or not target_muscle.strip() or not description.strip():
+            return False, "动作名称、目标肌群和描述不能为空"
+
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute("""
+                INSERT INTO exercises
+                    (name, target_muscle, description, steps, safety_tips, category, is_builtin, user_id)
+                VALUES (%s, %s, %s, %s, %s, %s, 0, %s)
+            """, (name.strip(), target_muscle.strip(), description.strip(),
+                  steps.strip(), safety_tips.strip(), category, user_id))
+            self.conn.commit()
+            return True, "动作添加成功"
+        except Exception as e:
+            self.conn.rollback()
+            return False, f"添加失败：{e}"
+
+    def search_exercises(self, keyword: str) -> list:
+        cursor = self.conn.cursor()
+        kw = f"%{keyword}%"
+        cursor.execute("""
+            SELECT * FROM exercises
+            WHERE name LIKE %s OR target_muscle LIKE %s OR description LIKE %s
+            ORDER BY category, name
+        """, (kw, kw, kw))
+        cols = [desc[0] for desc in cursor.description]
+        results = []
+        for row in cursor.fetchall():
+            d = dict(zip(cols, row))
+            if d.get("created_at"):
+                d["created_at"] = d["created_at"].strftime("%Y-%m-%d %H:%M:%S")
+            results.append(d)
+        return results
+
+    def delete_exercise(self, exercise_id: int, user_id: int) -> tuple:
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT is_builtin FROM exercises WHERE id = %s", (exercise_id,))
+        row = cursor.fetchone()
+        if not row:
+            return False, "动作不存在"
+        if row[0] == 1:
+            return False, "内置动作不可删除"
+
+        cursor.execute(
+            "DELETE FROM exercises WHERE id = %s AND user_id = %s AND is_builtin = 0",
+            (exercise_id, user_id)
+        )
+        self.conn.commit()
+        if cursor.rowcount > 0:
+            return True, "动作已删除"
+        return False, "无权限删除此动作"
+
+    # ============================================================
+    # 关闭连接
+    # ============================================================
+
+    def close(self):
+        if self.conn:
+            self.conn.close()

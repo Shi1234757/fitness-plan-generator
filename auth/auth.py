@@ -7,7 +7,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from db.database import Database
+from config import DB_TYPE
 from typing import Optional, Dict, Tuple
 
 
@@ -15,7 +15,14 @@ class AuthManager:
     """认证管理器，管理用户注册、登录和当前会话"""
 
     def __init__(self):
-        self.db = Database()
+        # 根据配置选择 SQLite 或 PostgreSQL
+        if DB_TYPE == "postgresql":
+            from db.postgres_db import PostgresDatabase
+            self.db = PostgresDatabase()
+        else:
+            from db.database import Database
+            self.db = Database()
+
         self.current_user: Optional[Dict] = None  # 当前登录用户
 
     # ============================================================

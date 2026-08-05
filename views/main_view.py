@@ -40,6 +40,7 @@ class MainView:
         self.user = auth_manager.current_user
         self.on_logout = on_logout
         self.current_page = None
+        self._sidebar_width = SIDEBAR_WIDTH
 
         # 主容器
         self.frame = tk.Frame(parent, bg=Colors.BG_MAIN)
@@ -56,7 +57,7 @@ class MainView:
         self.sidebar = tk.Frame(
             self.frame,
             bg=Colors.BG_SIDEBAR,
-            width=SIDEBAR_WIDTH,
+            width=self._sidebar_width,
         )
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
@@ -82,13 +83,13 @@ class MainView:
         ).pack(fill="x", padx=20, pady=(10, 5))
 
         # 导航按钮容器
-        nav_frame = tk.Frame(self.sidebar, bg=Colors.BG_SIDEBAR)
-        nav_frame.pack(fill="both", expand=True, padx=0, pady=5)
+        self.nav_frame = tk.Frame(self.sidebar, bg=Colors.BG_SIDEBAR)
+        self.nav_frame.pack(fill="both", expand=True, padx=0, pady=5)
 
         self.nav_buttons = {}
         for item in self.NAV_ITEMS:
             btn = tk.Button(
-                nav_frame,
+                self.nav_frame,
                 text=item['label'],
                 font=Fonts.BODY,
                 fg=Colors.TEXT_SECONDARY,
@@ -120,7 +121,7 @@ class MainView:
 
         # 用户名
         username = self.auth.get_current_username()
-        user_label = tk.Label(
+        self.user_label = tk.Label(
             bottom_frame,
             text=f"  {username}",
             font=Fonts.BODY,
@@ -128,7 +129,7 @@ class MainView:
             bg=Colors.BG_SIDEBAR,
             anchor="w",
         )
-        user_label.pack(fill="x", padx=10)
+        self.user_label.pack(fill="x", padx=10)
 
         # 退出按钮
         logout_btn = tk.Button(
@@ -149,12 +150,19 @@ class MainView:
         )
         logout_btn.pack(fill="x", pady=(2, 0))
 
+    def _on_resize(self, new_window_width):
+        """窗口大小变化时动态调整侧边栏宽度"""
+        new_sidebar_w = max(180, min(220, int(new_window_width * 0.17)))
+        if new_sidebar_w != self._sidebar_width:
+            self._sidebar_width = new_sidebar_w
+            self.sidebar.configure(width=new_sidebar_w)
+
     # ============================================================
     # 内容区域
     # ============================================================
 
     def _build_content(self):
-        """构建右侧内容区"""
+        """构建右侧内容区（含滚动支持）"""
         self.content_area = tk.Frame(self.frame, bg=Colors.BG_MAIN)
         self.content_area.pack(side="left", fill="both", expand=True)
 
@@ -179,7 +187,7 @@ class MainView:
             height=1,
         ).pack(fill="x", padx=20)
 
-        # 页面容器（各个子页面将在此切换）
+        # 页面容器：每个子页面自己负责内部滚动
         self.page_container = tk.Frame(self.content_area, bg=Colors.BG_MAIN)
         self.page_container.pack(fill="both", expand=True)
 
@@ -196,21 +204,23 @@ class MainView:
         if key in self.pages:
             return self.pages[key]
 
+        inner = self.page_container
+
         if key == "body":
             page = BodyInfoView(
-                self.page_container,
+                inner,
                 self.db,
                 self.user,
                 self._on_body_info_saved,
             )
         elif key == "plan":
-            page = PlanView(self.page_container, self.auth)
+            page = PlanView(inner, self.auth)
         elif key == "diet":
-            page = DietView(self.page_container, self.auth)
+            page = DietView(inner, self.auth)
         elif key == "exercise":
-            page = ExerciseView(self.page_container, self.auth)
+            page = ExerciseView(inner, self.auth)
         elif key == "history":
-            page = HistoryView(self.page_container, self.auth)
+            page = HistoryView(inner, self.auth)
         else:
             return None
 
@@ -279,6 +289,9 @@ class MainView:
     def show(self):
         """显示主面板，默认打开身体信息页"""
         self.frame.pack(fill="both", expand=True)
+        # 强制同步一次侧边栏宽度（适配最大化/全屏状态）
+        self.frame.update_idletasks()
+        self._on_resize(self.frame.winfo_width())
         self._switch_page("body")
 
     def hide(self):

@@ -10,10 +10,15 @@ pyinstaller>=6.0.0
 # PDF 导出
 fpdf2>=2.7.0
 
-# 数据库（Python 原生 sqlite3，无需额外安装）
+# 数据库驱动
+# SQLite — Python 原生 sqlite3，无需额外安装
+# PostgreSQL — 可选，如需使用远程数据库请安装：
+psycopg2-binary>=2.9.0
 
 # 其他工具（均为 Python 标准库，无需额外安装）
 # hashlib — 密码加密
 # json — 数据序列化
 # datetime — 时间处理
 # os / sys — 系统操作
+# ctypes — DPI 感知（Windows）
+# webbrowser — 打开外部链接

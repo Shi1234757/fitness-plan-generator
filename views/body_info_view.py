@@ -13,6 +13,7 @@ from config import (
     Colors, Fonts, PADDING_LARGE, PADDING_MEDIUM, PADDING_SMALL,
     ACTIVITY_LEVELS, GOAL_LEVELS, INTENSITY_LEVELS
 )
+from views.scrolled_frame import ScrolledFrame
 
 
 class BodyInfoView:
@@ -41,6 +42,12 @@ class BodyInfoView:
 
         # 构建界面
         self.frame = tk.Frame(parent, bg=Colors.BG_MAIN)
+
+        # 可滚动容器
+        self.scrolled = ScrolledFrame(self.frame)
+        self.scrolled.pack(fill="both", expand=True)
+        self.content = self.scrolled.inner
+
         self._build_ui()
 
     # ============================================================
@@ -50,7 +57,7 @@ class BodyInfoView:
     def _build_ui(self):
         """构建整体布局"""
         # 标题
-        title_frame = tk.Frame(self.frame, bg=Colors.BG_MAIN)
+        title_frame = tk.Frame(self.content, bg=Colors.BG_MAIN)
         title_frame.pack(fill="x", padx=PADDING_LARGE, pady=(PADDING_LARGE, PADDING_SMALL))
         tk.Label(
             title_frame,
@@ -62,7 +69,7 @@ class BodyInfoView:
 
         # 步骤指示器
         self.indicator_canvas = tk.Canvas(
-            self.frame,
+            self.content,
             bg=Colors.BG_MAIN,
             height=80,
             highlightthickness=0,
@@ -71,10 +78,10 @@ class BodyInfoView:
         self.indicator_canvas.bind("<Configure>", self.on_resize)
 
         # 分隔线
-        tk.Frame(self.frame, bg=Colors.BORDER, height=1).pack(fill="x", padx=PADDING_LARGE)
+        tk.Frame(self.content, bg=Colors.BORDER, height=1).pack(fill="x", padx=PADDING_LARGE)
 
         # 内容区域（使用 Card 容器）
-        self.content_container = tk.Frame(self.frame, bg=Colors.BG_MAIN)
+        self.content_container = tk.Frame(self.content, bg=Colors.BG_MAIN)
         self.content_container.pack(fill="both", expand=True, padx=PADDING_LARGE, pady=PADDING_MEDIUM)
 
         # 创建每个步骤的内容
@@ -474,6 +481,9 @@ class BodyInfoView:
 
         self._update_intensity_cards()
 
+        # 重新绑定滚轮事件到新创建的强度卡片
+        self.scrolled.bind_all_mousewheel()
+
     def _select_intensity(self, level):
         """选择强度档位"""
         self.intensity_var.set(level)
@@ -498,11 +508,11 @@ class BodyInfoView:
 
     def _build_navigation(self):
         """构建底部导航按钮"""
-        nav_frame = tk.Frame(self.frame, bg=Colors.BG_MAIN)
+        nav_frame = tk.Frame(self.content, bg=Colors.BG_MAIN)
         nav_frame.pack(fill="x", padx=PADDING_LARGE, pady=(PADDING_SMALL, PADDING_LARGE))
 
         # 分隔线
-        tk.Frame(self.frame, bg=Colors.BORDER, height=1).pack(fill="x", padx=PADDING_LARGE)
+        tk.Frame(self.content, bg=Colors.BORDER, height=1).pack(fill="x", padx=PADDING_LARGE)
 
         # 上一步按钮（左侧）
         self.prev_btn = tk.Button(
@@ -532,6 +542,9 @@ class BodyInfoView:
             cursor="hand2",
         )
         self.next_btn.pack(side="right")
+
+        # 为所有子组件递归绑定滚轮事件
+        self.scrolled.bind_all_mousewheel()
 
     # ============================================================
     # 步骤导航逻辑

@@ -13,17 +13,47 @@ APP_NAME = "健身计划生成器"
 APP_VERSION = "1.0.0"
 
 # ============================================================
-# 窗口尺寸
+# 窗口尺寸（动态检测屏幕分辨率）
 # ============================================================
-WINDOW_WIDTH = 1024
-WINDOW_HEIGHT = 680
+
+def detect_screen_size():
+    """检测屏幕分辨率，返回合适的窗口尺寸。
+    规则：
+    - 屏幕分辨率 >= 1920×1080 → 窗口 1200×800
+    - 屏幕分辨率 >= 1366×768  → 窗口为屏幕的 85%
+    - 更小屏幕 → 窗口为屏幕的 90%
+    - 最小不低于 900×600
+    """
+    try:
+        import tkinter as tk
+        root = tk.Tk()
+        root.withdraw()
+        sw = root.winfo_screenwidth()
+        sh = root.winfo_screenheight()
+        root.destroy()
+
+        if sw >= 1920 and sh >= 1080:
+            ww, wh = 1200, 800
+        elif sw >= 1366:
+            ww, wh = int(sw * 0.85), int(sh * 0.85)
+        else:
+            ww, wh = int(sw * 0.90), int(sh * 0.88)
+
+        return max(ww, 900), max(wh, 600)
+    except Exception:
+        return 1024, 680
+
+
+_WW, _WH = detect_screen_size()
+WINDOW_WIDTH = _WW
+WINDOW_HEIGHT = _WH
 WINDOW_MIN_WIDTH = 900
 WINDOW_MIN_HEIGHT = 600
 
 # ============================================================
 # 侧边栏
 # ============================================================
-SIDEBAR_WIDTH = 200
+SIDEBAR_WIDTH = max(180, min(220, int(WINDOW_WIDTH * 0.17)))
 
 # ============================================================
 # 黑金主题配色
@@ -177,3 +207,16 @@ INTENSITY_LABELS = ["温和", "标准", "激进"]
 # 旧版兼容
 MACRO_RATIO = MACRO_RATIOS["减脂"]
 MUSCLE_GAIN_SURPLUS = 400   # 增肌每日热量盈余 (kcal)
+
+# ============================================================
+# 数据库配置
+# ============================================================
+# "sqlite" 或 "postgresql"
+DB_TYPE = "sqlite"
+
+# PostgreSQL 连接信息（DB_TYPE = "postgresql" 时生效）
+PG_HOST = "localhost"
+PG_PORT = 5432
+PG_USER = "postgres"
+PG_PASSWORD = "postgres"
+PG_DBNAME = "fitness_planner"

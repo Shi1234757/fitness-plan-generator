@@ -18,6 +18,8 @@ class DietGenerator:
     """饮食推荐引擎，生成每日三餐食谱"""
 
     def __init__(self):
+        self._current_goal = "减脂"
+        self._intensity_level = "标准"
         self._build_food_library()
 
     # ============================================================
@@ -1106,6 +1108,116 @@ class DietGenerator:
 
         new_cal = round(calories * ratio)
         return f"{int(new_num)}{unit}", new_cal
+
+    # ============================================================
+    # 供 DietView 调用的高层接口
+    # ============================================================
+
+    def configure_for_profile(self, goal: str, intensity_level: str = "标准"):
+        """根据用户目标配置生成参数"""
+        self._current_goal = goal
+        self._intensity_level = intensity_level
+
+    def generate_diet_plan(self, body: Dict) -> Dict:
+        """生成饮食计划，返回 DietView._render_diet 期望的格式"""
+        target_calories = body.get("target_daily_calories") or body.get("tdee") or 2000
+        intensity = body.get("intensity_level", self._intensity_level)
+        goal = body.get("goal", self._current_goal)
+
+        self._current_goal = goal
+        self._intensity_level = intensity
+
+        # 调用现有方法生成一日三餐
+        daily = self.generate_daily_diet(target_calories, intensity)
+        meals_raw = daily.get("meals", {})
+        macros = daily.get("macros", {})
+
+        # 解析宏量数值
+        protein_g = self._parse_grams(macros.get("protein", "0g"))
+        carbs_g = self._parse_grams(macros.get("carbs", "0g"))
+        fat_g = self._parse_grams(macros.get("fat", "0g"))
+
+        protein_kcal = protein_g * 4
+        carbs_kcal = carbs_g * 4
+        fat_kcal = fat_g * 9
+        total = protein_kcal + carbs_kcal + fat_kcal
+
+        if total > 0:
+            protein_pct = round(protein_kcal / total * 100)
+            carbs_pct = round(carbs_kcal / total * 100)
+            fat_pct = round(fat_kcal / total * 100)
+        else:
+            protein_pct = carbs_pct = fat_pct = 33
+
+        # 转换餐食格式
+        daily_meals = {}
+        for meal_key in ["breakfast", "lunch", "dinner"]:
+            meal = meals_raw.get(meal_key, {})
+            foods = []
+            for item in meal.get("items", []):
+                foods.append({
+                    "name": item.get("food", ""),
+                    "amount": item.get("portion", ""),
+                    "calories": str(item.get("calories", "")),
+                    "note": "",
+                    "protein": "",
+                })
+            daily_meals[meal_key] = {
+                "calories": meal.get("total_calories", 0),
+                "protein": round(protein_g / 3),
+                "foods": foods,
+            }
+
+        # 加餐
+        actual_total = daily.get("actual_calories", target_calories)
+        snack_cal = max(0, target_calories - actual_total)
+        if goal == "增肌":
+            snack_foods = [
+                {"name": "蛋白粉", "amount": "1勺(30g)", "calories": "120",
+                 "note": "训练后饮用", "protein": "24g"},
+                {"name": "坚果", "amount": "一把(30g)", "calories": "170",
+                 "note": "健康脂肪来源", "protein": "5g"},
+            ]
+        else:
+            snack_foods = [
+                {"name": "苹果", "amount": "1个", "calories": "80",
+                 "note": "两餐之间", "protein": ""},
+                {"name": "无糖酸奶", "amount": "100ml", "calories": "60",
+                 "note": "下午加餐", "protein": ""},
+            ]
+
+        daily_meals["snacks"] = {
+            "calories": snack_cal if snack_cal > 0 else 0,
+            "protein": 0,
+            "foods": snack_foods,
+        }
+
+        return {
+            "overview": {
+                "target_calories": target_calories,
+                "actual_calories": actual_total,
+                "protein_g": protein_g,
+                "carbs_g": carbs_g,
+                "fat_g": fat_g,
+                "protein_kcal": protein_kcal,
+                "carbs_kcal": carbs_kcal,
+                "fat_kcal": fat_kcal,
+                "protein_pct": protein_pct,
+                "carbs_pct": carbs_pct,
+                "fat_pct": fat_pct,
+                "goal": goal,
+                "calorie_intensity": intensity,
+            },
+            "daily_meals": daily_meals,
+            "notes": [daily.get("tips", "")] if daily.get("tips") else [],
+        }
+
+    def _parse_grams(self, s: str) -> int:
+        """解析 '150g' 格式的宏量字符串"""
+        try:
+            return int(str(s).replace("g", "").strip())
+        except (ValueError, AttributeError):
+            return 0
 
     # ============================================================
     # 导出

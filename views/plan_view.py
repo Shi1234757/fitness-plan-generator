@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import Colors, Fonts, PADDING_LARGE, PADDING_MEDIUM, PADDING_SMALL
 from engine.plan_generator import PlanGenerator
 from engine.exporter import Exporter
+from views.scrolled_frame import ScrolledFrame
 
 
 class PlanView:
@@ -33,36 +34,12 @@ class PlanView:
         """设置饮食页面引用，实现联动生成"""
         self._diet_view = diet_view
 
-    def _on_mousewheel(self, event):
-        """Canvas 鼠标滚轮滚动"""
-        self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-
-    def _bind_mousewheel_recursive(self, widget):
-        """递归绑定鼠标滚轮事件到组件及其所有子组件"""
-        widget.bind("<MouseWheel>", self._on_mousewheel)
-        for child in widget.winfo_children():
-            self._bind_mousewheel_recursive(child)
-
     def _build_ui(self):
         """构建UI"""
-        # 滚动区域
-        self.canvas = tk.Canvas(self.frame, bg=Colors.BG_MAIN, highlightthickness=0)
-        scrollbar = tk.Scrollbar(self.frame, orient="vertical", command=self.canvas.yview)
-        self.scroll_frame = tk.Frame(self.canvas, bg=Colors.BG_MAIN)
-
-        self.scroll_frame.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas.create_window((0, 0), window=self.scroll_frame, anchor="nw")
-        self.canvas.configure(yscrollcommand=scrollbar.set)
-
-        self.canvas.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
-
-        # 鼠标滚轮滚动支持 — 递归绑定到所有子组件
-        self._bind_mousewheel_recursive(self.frame)
-
-        # 内容区
-        self.content = tk.Frame(self.scroll_frame, bg=Colors.BG_MAIN)
-        self.content.pack(fill="x", padx=30, pady=20)
+        # 可滚动容器
+        self.scrolled = ScrolledFrame(self.frame)
+        self.scrolled.pack(fill="both", expand=True)
+        self.content = self.scrolled.inner
 
         # 生成按钮区域
         top_section = tk.Frame(self.content, bg=Colors.BG_MAIN)
@@ -139,8 +116,16 @@ class PlanView:
         if success and self._diet_view:
             self.status_label.config(text="计划已生成，正在联动生成饮食推荐...", fg=Colors.GOLD_PRIMARY)
             self.frame.update_idletasks()
-            self._diet_view._do_generate_diet()
-            self.status_label.config(text="计划 & 饮食均已生成并保存", fg=Colors.SUCCESS)
+            try:
+                diet_ok = self._diet_view._do_generate_diet()
+                if diet_ok:
+                    self.status_label.config(text="计划 & 饮食均已生成并保存", fg=Colors.SUCCESS)
+                else:
+                    self.status_label.config(text="计划已生成，饮食推荐未生成", fg=Colors.WARNING)
+            except Exception as e:
+                self.status_label.config(text=f"计划已生成，饮食生成出错：{e}", fg=Colors.WARNING)
+        elif success:
+            self.status_label.config(text="计划已生成并保存", fg=Colors.SUCCESS)
 
     def _do_generate_plan(self):
         """纯生成逻辑（供按钮点击和饮食页面联动调用）"""
@@ -264,7 +249,7 @@ class PlanView:
                          anchor="w", justify="left").pack(fill="x")
 
         # 为新渲染的内容递归绑定滚轮事件
-        self._bind_mousewheel_recursive(self.plan_area)
+        self.scrolled.bind_all_mousewheel()
 
     def _render_day_card(self, day):
         """渲染单日卡片"""
