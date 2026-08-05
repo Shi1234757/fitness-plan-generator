@@ -96,6 +96,7 @@ class PlanGenerator:
 
     def set_exercise_library(self, db_exercises: list):
         """从数据库动作库构建动作池，确保计划中的所有动作均可从动作库查询"""
+        self._exercise_library = db_exercises  # 保存原始列表供反馈匹配使用
         pool = {
             "力量": {"下肢": [], "上肢推": [], "上肢拉": [], "核心": []},
             "有氧": [],
@@ -238,10 +239,11 @@ class PlanGenerator:
     # 生成周训练计划
     # ============================================================
 
-    def generate_weekly_plan(self, body_info: Dict) -> Dict:
+    def generate_weekly_plan(self, body_info: Dict, user_feedback: str = None) -> Dict:
         """
         根据身体信息生成 4 周训练计划（每周递进微调）
         body_info: {height, weight, age, gender, occupation, activity_level, deficit_level, goal}
+        user_feedback: 用户反馈/修改建议文本，用于关键词匹配调整计划
         """
         height = body_info.get("height", 170)
         weight = body_info.get("weight", 70)
@@ -269,6 +271,17 @@ class PlanGenerator:
 
         # 生成 1 周基础模板
         base_week = self._build_daily_plans(training_intensity, goal)
+
+        # 应用用户反馈调整
+        if user_feedback:
+            base_week = self._apply_feedback(base_week, user_feedback, goal)
+            # 反馈可能影响强度描述，更新 overview 中的强度
+            if "加强" in user_feedback or "再难点" in user_feedback or "提高强度" in user_feedback:
+                intensity_map = {"入门": "初级", "初级": "进阶", "进阶": "进阶"}
+                training_intensity = intensity_map.get(training_intensity, training_intensity)
+            elif "太累" in user_feedback or "轻松点" in user_feedback or "降低强度" in user_feedback:
+                intensity_map = {"进阶": "初级", "初级": "入门", "入门": "入门"}
+                training_intensity = intensity_map.get(training_intensity, training_intensity)
 
         # 扩展为 4 周递进计划
         all_days = self._expand_to_4_weeks(base_week, goal, training_intensity)
@@ -340,6 +353,148 @@ class PlanGenerator:
         for i, day in enumerate(schedule):
             day["weekday"] = weekdays[i]
         return schedule
+
+    def _apply_feedback(self, base_week: List[Dict], feedback: str,
+                        goal: str) -> List[Dict]:
+        """根据用户反馈关键词调整训练计划"""
+        import copy
+        adjusted = copy.deepcopy(base_week)
+
+        # 1. 替换某项运动：游泳 / 跑步 / 骑行 / 跳绳 / 瑜伽
+        sport_replacements = {
+            "游泳": ("有氧", "游泳", "游泳 30-45 分钟，中等强度"),
+            "骑行": ("有氧", "户外骑行", "骑行 40-50 分钟，保持中等踏频"),
+            "跳绳": ("有氧", "跳绳", "跳绳 20-30 分钟，分组完成"),
+            "瑜伽": ("休息+柔韧", "瑜伽拉伸", "瑜伽拉伸 40 分钟，放松全身"),
+        }
+        for keyword, (tag, name, note) in sport_replacements.items():
+            if keyword in feedback:
+                # 找到第一个有氧或休息日，替换为该运动
+                for day in adjusted:
+                    if day.get("tag") in ("有氧", "休息", "休息+柔韧"):
+                        day["type"] = tag
+                        day["tag"] = tag
+                        day["exercises"] = [{
+                            "name": name, "sets": 1, "reps": "1 组",
+                            "rest_seconds": 0, "duration": "40 分钟",
+                            "note": note,
+                        }]
+                        day["note"] = f"根据你的偏好：{note}"
+                        break
+
+        # 2. 降低强度：太累 / 轻松点
+        if any(k in feedback for k in ("太累", "轻松点", "降低强度", "简单点")):
+            for day in adjusted:
+                for ex in day.get("exercises", []):
+                    if isinstance(ex.get("sets"), (int, float)):
+                        ex["sets"] = max(1, int(ex["sets"]) - 1)
+                    elif isinstance(ex.get("sets"), str):
+                        nums = [int(w) for w in ex["sets"].split("~")[0].split("-") if w.isdigit()]
+                        if nums:
+                            ex["sets"] = str(max(1, nums[0] - 1)) + (" 组" if not str(nums[0]).endswith("组") else "")
+                if day.get("tag") == "力量+有氧":
+                    day["tag"] = "力量"
+                    day["type"] = "力量"
+
+        # 3. 提高强度：加强 / 再难一点
+        if any(k in feedback for k in ("加强", "再难点", "提高强度", "加量")):
+            for day in adjusted:
+                for ex in day.get("exercises", []):
+                    if isinstance(ex.get("sets"), (int, float)):
+                        ex["sets"] = min(6, int(ex["sets"]) + 1)
+                    elif isinstance(ex.get("sets"), str):
+                        nums = [int(w) for w in ex["sets"].split("~")[0].split("-") if w.isdigit()]
+                        if nums:
+                            ex["sets"] = str(min(6, nums[0] + 1)) + " 组"
+
+        # 4. 偏好器械：哑铃 / 杠铃 / 自重 / 弹力带
+        equipment_prefs = {"哑铃": "哑铃", "杠铃": "杠铃", "自重": "自重", "徒手": "自重", "弹力带": "弹力带"}
+        for keyword, equip in equipment_prefs.items():
+            if keyword in feedback:
+                # 在力量日中优先选择含该器械关键词的动作
+                for day in adjusted:
+                    if day.get("tag") in ("力量", "力量+有氧"):
+                        for ex in day.get("exercises", []):
+                            # 尝试从动作库中找对应器械的替代动作
+                            alt = self._find_alternative_exercise(ex.get("name", ""), equip)
+                            if alt:
+                                ex["name"] = alt["name"]
+                                if "note" in alt:
+                                    ex["note"] = alt["note"]
+                break  # 只应用第一个匹配的器械偏好
+
+        # 5. 指定肌群：多练背 / 多练胸 / 多练腿 / 多练手臂
+        muscle_keywords = {
+            "背": "背部", "胸": "胸部", "腿": "腿部",
+            "肩": "肩部", "手臂": "手臂", "核心": "核心", "腹": "核心",
+        }
+        for keyword, muscle in muscle_keywords.items():
+            if f"多练{keyword}" in feedback or f"加强{keyword}" in feedback or f"练{keyword}" in feedback:
+                # 在力量日中增加该肌群比例
+                for day in adjusted:
+                    if day.get("tag") in ("力量", "力量+有氧"):
+                        for ex in day.get("exercises", []):
+                            alt = self._find_exercise_by_muscle(muscle)
+                            if alt:
+                                ex["name"] = alt["name"]
+                                if "note" in alt:
+                                    ex["note"] = alt.get("note", ex.get("note", ""))
+                                break
+
+        # 6. 排除运动：不想跑步 / 别跑 / 不要
+        if any(k in feedback for k in ("不想跑", "别跑", "不要跑", "别跑步")):
+            for day in adjusted:
+                for ex in day.get("exercises", []):
+                    if "跑" in ex.get("name", ""):
+                        alt = self._find_alternative_exercise(ex["name"], exclude="跑")
+                        if alt:
+                            ex["name"] = alt["name"]
+                            ex["note"] = alt.get("note", ex.get("note", ""))
+
+        # 7. 某天想休息
+        weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        for wd in weekdays:
+            if f"{wd}休息" in feedback or f"{wd}想休息" in feedback:
+                idx = weekdays.index(wd)
+                if idx < len(adjusted):
+                    adjusted[idx] = {
+                        "type": "休息", "tag": "休息",
+                        "weekday": wd, "exercises": [],
+                        "note": "根据你的要求调整为休息日"
+                    }
+
+        return adjusted
+
+    def _find_alternative_exercise(self, current_name: str, equip: str = "",
+                                    exclude: str = "") -> Optional[Dict]:
+        """从动作库中查找替代动作"""
+        if not self._exercise_library:
+            return None
+        for ex in self._exercise_library:
+            name = ex.get("name", "")
+            if equip and equip in name and current_name not in name:
+                return {"name": name, "note": f"替换为 {equip} 训练"}
+            if exclude and exclude not in name and name != current_name:
+                cat = ex.get("category", "")
+                cur_cat = None
+                for lib_ex in self._exercise_library:
+                    if lib_ex.get("name") == current_name:
+                        cur_cat = lib_ex.get("category")
+                        break
+                if cur_cat and ex.get("category") == cur_cat:
+                    return {"name": name, "note": f"替换为：{name}"}
+        return None
+
+    def _find_exercise_by_muscle(self, muscle: str) -> Optional[Dict]:
+        """从动作库中按目标肌群查找动作"""
+        if not self._exercise_library:
+            return None
+        for ex in self._exercise_library:
+            name = ex.get("name", "")
+            target = ex.get("target", "")
+            if muscle in name or muscle in target:
+                return {"name": name, "note": f"重点训练{muscle}"}
+        return None
 
     def _expand_to_4_weeks(self, base_week: List[Dict], goal: str,
                            intensity: str) -> List[Dict]:

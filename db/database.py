@@ -1086,6 +1086,19 @@ class Database:
         )
         return cursor.fetchone()[0]
 
+    def clear_plan_checkins(self, user_id: int, plan_id: int) -> bool:
+        """清除指定计划的全部打卡记录（用于计划重新生成时清理旧打卡）"""
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "DELETE FROM workout_log WHERE user_id = ? AND plan_id = ?",
+                (user_id, plan_id)
+            )
+            self.conn.commit()
+            return True
+        except Exception:
+            return False
+
     # ============================================================
     # 打卡动作详情
     # ============================================================

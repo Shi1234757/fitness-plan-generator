@@ -37,6 +37,8 @@ class PlanView:
         self._cycle_complete_shown = False  # 防止重复弹窗
         self._pending_new_cycle = False   # 身体信息更新后触发新周期
         self._main_view = None            # MainView 引用，用于页面导航
+        self._plan_confirmed = False      # 计划是否已确认（审核模式）
+        self._review_bar_frame = None     # 审核栏引用，用于刷新时移除
 
         self.frame = tk.Frame(parent, bg=Colors.BG_MAIN)
         self._build_ui()
@@ -189,7 +191,8 @@ class PlanView:
             ok, _, plan_id = self.auth.db.save_plan(user_id, plan_json)
             self.current_plan_id = plan_id
 
-            self.status_label.config(text="计划已生成并保存", fg=Colors.SUCCESS)
+            self.status_label.config(text="计划已生成 — 请审核确认后开始打卡", fg=Colors.GOLD_PRIMARY)
+            self._plan_confirmed = False  # 进入审核模式
             self._load_checkin_status()
             self._render_plan(plan)
             return True
@@ -264,6 +267,11 @@ class PlanView:
         """切换某天的打卡状态（取消打卡需二次确认）"""
         if not self.current_plan_id:
             messagebox.showwarning("提示", "请先生成训练计划")
+            return
+
+        # 审核模式：未确认计划前不允许打卡
+        if not self._plan_confirmed:
+            messagebox.showinfo("计划审核中", "请先确认使用此计划后，再开始打卡。\n\n你可以在上方提出修改建议，或直接点击「确认使用此计划」。")
             return
 
         # 取消打卡前二次确认，防止误触
@@ -377,6 +385,7 @@ class PlanView:
         """推进到新训练周期，重新生成训练计划 + 饮食计划"""
         self._pending_new_cycle = False
         self._cycle_complete_shown = False
+        self._plan_confirmed = False  # 新周期进入审核模式
         self._checked_dates = set()
 
         # 重新生成训练计划
@@ -393,14 +402,187 @@ class PlanView:
             self.frame.after(500, self._diet_view._start_new_week)
 
     # ============================================================
+    # 审核模式 — 计划确认与反馈调整
+    # ============================================================
+
+    def _render_review_bar(self):
+        """在计划顶部渲染审核/确认栏"""
+        # 移除旧审核栏（重新渲染时）
+        if self._review_bar_frame and self._review_bar_frame.winfo_exists():
+            self._review_bar_frame.destroy()
+        self._review_bar_frame = None
+
+        if self._plan_confirmed:
+            return  # 已确认，不显示审核栏
+
+        bar = tk.Frame(self.plan_area, bg="#FFF8E1", highlightbackground=Colors.GOLD_PRIMARY,
+                       highlightthickness=1)
+        bar.pack(fill="x", pady=(0, 12))
+
+        # 左侧提示
+        inner = tk.Frame(bar, bg="#FFF8E1")
+        inner.pack(fill="x", padx=16, pady=12)
+
+        hint_row = tk.Frame(inner, bg="#FFF8E1")
+        hint_row.pack(fill="x")
+
+        tk.Label(hint_row, text="计划审核中",
+                 font=("Microsoft YaHei", 14, "bold"),
+                 fg=Colors.GOLD_PRIMARY, bg="#FFF8E1").pack(side="left")
+        tk.Label(hint_row, text=" — 你可以提出修改建议，确认后再开始打卡",
+                 font=Fonts.SMALL, fg=Colors.TEXT_SECONDARY, bg="#FFF8E1").pack(side="left")
+
+        # 反馈输入行
+        input_row = tk.Frame(inner, bg="#FFF8E1")
+        input_row.pack(fill="x", pady=(10, 8))
+
+        self.feedback_entry = tk.Entry(
+            input_row,
+            font=Fonts.SMALL,
+            fg=Colors.TEXT_PRIMARY,
+            bg=Colors.BG_MAIN,
+            relief="solid",
+            bd=1,
+        )
+        self.feedback_entry.pack(side="left", fill="x", expand=True, ipady=4)
+        self.feedback_entry.bind("<Return>", lambda e: self._regenerate_with_feedback())
+        # 设置 placeholder
+        self.feedback_entry.insert(0, "例：我想加入游泳 / 太累了降低强度 / 想多用哑铃训练...")
+        self.feedback_entry.bind("<FocusIn>", self._clear_feedback_placeholder)
+        self.feedback_entry.bind("<FocusOut>", self._restore_feedback_placeholder)
+
+        tk.Button(
+            input_row, text="根据建议重新生成",
+            font=Fonts.SMALL,
+            fg=Colors.BG_MAIN,
+            bg="#FF9800",
+            activebackground="#F57C00",
+            relief="flat", bd=0,
+            cursor="hand2",
+            padx=14, pady=5,
+            command=self._regenerate_with_feedback,
+        ).pack(side="left", padx=(10, 0))
+
+        # 确认按钮
+        btn_row = tk.Frame(inner, bg="#FFF8E1")
+        btn_row.pack(fill="x")
+
+        tk.Button(
+            btn_row, text="确认使用此计划，开始打卡",
+            font=Fonts.BUTTON,
+            fg=Colors.BG_MAIN,
+            bg=Colors.SUCCESS,
+            activebackground="#388E3C",
+            relief="flat", bd=0,
+            cursor="hand2",
+            padx=20, pady=8,
+            command=self._confirm_plan,
+        ).pack(side="left")
+
+        self._review_bar_frame = bar
+
+    def _clear_feedback_placeholder(self, event=None):
+        """点击输入框时清除 placeholder"""
+        placeholder = "例：我想加入游泳 / 太累了降低强度 / 想多用哑铃训练..."
+        if self.feedback_entry.get() == placeholder:
+            self.feedback_entry.delete(0, "end")
+            self.feedback_entry.config(fg=Colors.TEXT_PRIMARY)
+
+    def _restore_feedback_placeholder(self, event=None):
+        """失去焦点时空则恢复 placeholder"""
+        placeholder = "例：我想加入游泳 / 太累了降低强度 / 想多用哑铃训练..."
+        if not self.feedback_entry.get().strip():
+            self.feedback_entry.insert(0, placeholder)
+            self.feedback_entry.config(fg=Colors.TEXT_SECONDARY)
+
+    def _regenerate_with_feedback(self):
+        """根据用户反馈重新生成计划"""
+        placeholder = "例：我想加入游泳 / 太累了降低强度 / 想多用哑铃训练..."
+        feedback = self.feedback_entry.get().strip()
+        if not feedback or feedback == placeholder:
+            messagebox.showwarning("提示", "请先输入你的修改建议")
+            return
+
+        self.generate_btn.config(state="disabled")
+        self.status_label.config(text="正在根据你的建议重新生成...", fg=Colors.GOLD_PRIMARY)
+        self.frame.update_idletasks()
+
+        user_id = self.auth.get_current_user_id()
+        info = self.auth.db.get_body_info(user_id)
+        if not info:
+            self._show_placeholder("无法获取身体信息", Colors.WARNING)
+            self.generate_btn.config(state="normal")
+            return
+
+        try:
+            body_data = {
+                "height": info["height"],
+                "weight": info["weight"],
+                "age": info["age"],
+                "gender": info.get("gender", "男"),
+                "goal": info.get("goal", "减脂"),
+                "deficit_level": info.get("deficit_level", "标准"),
+                "intensity_level": info.get("intensity_level", info.get("deficit_level", "标准")),
+                "occupation": info["occupation"] or "",
+                "activity_level": info["activity_level"] or "轻度活动",
+            }
+            db_exercises = self.auth.db.get_exercises_for_plan()
+            self.generator.set_exercise_library(db_exercises)
+
+            # 传入用户反馈
+            plan = self.generator.generate_weekly_plan(body_data, user_feedback=feedback)
+            self.current_plan = plan
+            self.export_btn.config(state="normal")
+
+            # 清除旧计划的本周期打卡
+            if self.current_plan_id:
+                self.auth.db.clear_plan_checkins(user_id, self.current_plan_id)
+
+            # 保存新计划
+            plan_json = self.generator.to_json(plan)
+            ok, _, plan_id = self.auth.db.save_plan(user_id, plan_json)
+            self.current_plan_id = plan_id
+
+            self._plan_confirmed = False  # 重新进入审核
+            self._checked_dates = set()
+            self._load_checkin_status()
+            self._render_plan(plan)
+            self.status_label.config(text="已根据建议重新生成，请再次审核", fg=Colors.GOLD_PRIMARY)
+        except Exception as e:
+            self.generate_btn.config(state="normal")
+            self.status_label.config(text="重新生成失败", fg=Colors.ERROR)
+            messagebox.showerror("错误", f"重新生成计划时出错：{e}")
+
+    def _confirm_plan(self):
+        """确认计划生效，开启打卡"""
+        self._plan_confirmed = True
+
+        # 清除审核栏
+        if self._review_bar_frame and self._review_bar_frame.winfo_exists():
+            self._review_bar_frame.destroy()
+        self._review_bar_frame = None
+
+        self.status_label.config(text="计划已确认，开始打卡吧！", fg=Colors.SUCCESS)
+
+        # 刷新日历，移除审核栏，打卡功能恢复
+        if self.current_plan:
+            self._render_plan(self.current_plan)
+
+    # ============================================================
     # 计划渲染
     # ============================================================
 
     def _render_plan(self, plan):
-        """渲染计划内容：连续打卡条 → 4周日历 → 身体指标 → 每日卡片 → 提醒"""
+        """渲染计划内容：审核栏 → 连续打卡条 → 4周日历 → 身体指标 → 每日卡片 → 提醒"""
         # 清空旧内容
         for widget in self.plan_area.winfo_children():
             widget.destroy()
+
+        # 审核栏（未确认时显示）
+        self._render_review_bar()
+
+        # 更新动作视频映射
+        self._build_exercise_video_map(plan)
 
         overview = plan["overview"]
 
@@ -810,11 +992,12 @@ class PlanView:
                     lambda event, n=name: self._open_exercise_video(n)
                 )
 
-            tk.Label(ex_frame, text=f"{ex['sets']} 组 × {ex['reps']}",
+            tk.Label(ex_frame, text=f"{ex.get('sets', 1)} 组 × {ex.get('reps', '-')}",
                      font=Fonts.BODY, fg=Colors.GOLD_PRIMARY,
                      bg=Colors.BG_TERTIARY).pack(side="left", padx=(0, 15))
 
-            tk.Label(ex_frame, text=f"组休 {ex['rest_seconds']}s",
+            rest = ex.get('rest_seconds', 0)
+            tk.Label(ex_frame, text=f"组休 {rest}s" if rest > 0 else "",
                      font=Fonts.SMALL, fg=Colors.TEXT_SECONDARY,
                      bg=Colors.BG_TERTIARY).pack(side="left")
 
