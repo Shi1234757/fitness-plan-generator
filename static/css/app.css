@@ -529,10 +529,11 @@ body {
    ============================================================ */
 .toast-container {
     position: fixed; top: 80px; left: 50%; transform: translateX(-50%);
-    background: #333; color: #fff; padding: 12px 24px;
-    border-radius: 50px; font-size: 14px; z-index: 9999;
-    pointer-events: none;
+    background: #2ecc71; color: #fff; padding: 12px 24px;
+    border-radius: 50px; font-size: 14px; font-weight: 600; z-index: 9999;
+    pointer-events: none; box-shadow: 0 6px 20px rgba(46,204,113,0.35);
 }
+.toast-container.error { background: #e74c3c; box-shadow: 0 6px 20px rgba(231,76,60,0.35); }
 
 /* ============================================================
    响应式
@@ -584,4 +585,166 @@ body {
 }
 @keyframes gen-spin {
     to { transform: rotate(360deg); }
+}
+
+/* ============================================================
+   打卡功能样式（统计卡片 / 选中日面板 / 饮食打卡卡）
+   浅色主题，与现有卡片风格一致，不改动原有布局
+   ============================================================ */
+
+/* 训练页：打卡统计卡片 */
+.stats-row {
+    display: flex;
+    gap: 12px;
+    margin: 14px 0 4px;
+}
+.stat-card {
+    flex: 1;
+    background: var(--bg-secondary, #f5f7fa);
+    border: 1px solid var(--border, #e3e8f0);
+    border-radius: 14px;
+    padding: 14px 10px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.stat-num {
+    font-size: 26px;
+    font-weight: 800;
+    color: var(--primary, #4f7cff);
+    line-height: 1;
+}
+.stat-label {
+    font-size: 12px;
+    color: var(--text-muted, #6b7a99);
+}
+
+/* 已打卡日高亮：实心深色背景 + 白字，最显眼 */
+.calendar-day.checked {
+    position: relative;
+    background: var(--success, #2ecc71);
+    border-color: var(--success, #2ecc71);
+    color: #fff;
+}
+.calendar-day.checked .cal-weekday,
+.calendar-day.checked .cal-daynum,
+.calendar-day.checked .cal-type,
+.calendar-day.checked .cal-check { color: #fff; }
+.calendar-day.checked::after { content: ''; }
+
+/* 今日未打卡：橙色粗边框 + 深色背景，强烈提醒 */
+.calendar-day.today:not(.checked) {
+    border: 2px solid #FF6D00;
+    background: #3E2723;
+    color: #FFFFFF;
+    animation: today-pulse 1.8s ease-in-out infinite;
+}
+.calendar-day.today:not(.checked) .cal-weekday,
+.calendar-day.today:not(.checked) .cal-daynum,
+.calendar-day.today:not(.checked) .cal-type,
+.calendar-day.today:not(.checked) .cal-check { color: #FFFFFF; }
+
+@keyframes today-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(255,109,0,0.5); }
+    50% { box-shadow: 0 0 0 6px rgba(255,109,0,0); }
+}
+
+/* 今日打卡横幅 */
+.today-banner {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    border-radius: var(--radius);
+    padding: 16px 20px;
+    margin: 10px 0 16px;
+    box-shadow: var(--shadow);
+    transition: all 0.3s ease;
+}
+.today-banner.warning {
+    background: linear-gradient(135deg, #E65100, #FF8F00);
+    color: #FFFFFF;
+}
+.today-banner.success {
+    background: linear-gradient(135deg, #1B5E20, #2E7D32);
+    color: #FFFFFF;
+}
+.today-banner-icon {
+    font-size: 28px;
+    flex-shrink: 0;
+}
+.today-banner-text {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.today-banner-text strong {
+    font-size: 15px;
+    font-weight: 700;
+}
+.today-banner-text small {
+    font-size: 12px;
+    opacity: 0.85;
+}
+.today-banner .btn-warning {
+    background: #FF8C00;
+    color: #FFFFFF;
+    border: none;
+    padding: 10px 18px;
+    border-radius: var(--radius-sm);
+    font-weight: 700;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background 0.2s;
+    flex-shrink: 0;
+}
+.today-banner .btn-warning:hover {
+    background: #FF6D00;
+}
+
+/* 训练页：选中日打卡面板 */
+.day-detail-panel {
+    margin: 12px 0;
+}
+.day-detail-card {
+    background: var(--card-bg, #ffffff);
+    border: 1px solid var(--border, #e3e8f0);
+    border-radius: 14px;
+    padding: 14px 16px;
+    box-shadow: 0 4px 14px rgba(43, 58, 85, 0.06);
+}
+.day-detail-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+}
+.day-detail-date {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text, #2b3a55);
+}
+
+/* 饮食页：今日打卡卡 */
+.checkin-card {
+    background: var(--bg-secondary, #f5f7fa);
+    border: 1px solid var(--border, #e3e8f0);
+    border-radius: 14px;
+    padding: 16px;
+    margin: 14px 0;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    align-items: center;
+}
+.checkin-streak {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text, #2b3a55);
+}
+.checkin-streak strong {
+    color: #FF7043;
+    font-size: 18px;
 }

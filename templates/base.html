@@ -12,6 +12,19 @@
           on() { this.loading = true; },
           off() { this.loading = false; },
         });
+        Alpine.store('toast', {
+          visible: false,
+          text: '',
+          type: 'success',
+          _t: null,
+          show(text, type = 'success') {
+            this.text = text;
+            this.type = type;
+            this.visible = true;
+            if (this._t) clearTimeout(this._t);
+            this._t = setTimeout(() => { this.visible = false; }, 1800);
+          },
+        });
       });
     </script>
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
@@ -46,8 +59,7 @@
     </div>
 
     <!-- 全局消息提示 -->
-    <div x-data="{ toast: null }"
-         x-show="toast"
+    <div x-show="$store.toast.visible"
          x-transition:enter="transition ease-out duration-300"
          x-transition:enter-start="opacity-0 translate-y-2"
          x-transition:enter-end="opacity-100 translate-y-0"
@@ -55,7 +67,8 @@
          x-transition:leave-start="opacity-100 translate-y-0"
          x-transition:leave-end="opacity-0 translate-y-2"
          class="toast-container"
-         x-text="toast">
+         :class="$store.toast.type"
+         x-text="$store.toast.text">
     </div>
 
     {% block scripts %}{% endblock %}

@@ -13,6 +13,18 @@
         <p class="page-subtitle">你的个性化 28 天训练安排</p>
     </div>
 
+    <!-- 打卡统计 -->
+    <div class="stats-row">
+        <div class="stat-card">
+            <span class="stat-num">{{ streak }}</span>
+            <span class="stat-label">连续打卡(天)</span>
+        </div>
+        <div class="stat-card">
+            <span class="stat-num">{{ completion_rate }}%</span>
+            <span class="stat-label">28天完成率</span>
+        </div>
+    </div>
+
     {% if message %}
     <div class="alert alert-info">{{ message }}</div>
     {% endif %}
@@ -58,7 +70,23 @@
     </div>
     {% else %}
     <!-- 有计划时展示 -->
-    <div x-data="{ activeDay: null, showFeedback: false }">
+    <div x-data="planCheckin">
+
+        <!-- 今日打卡高亮横幅 -->
+        <div class="today-banner"
+             :class="isTodayChecked ? 'success' : 'warning'"
+             x-show="hasToday">
+            <span class="today-banner-icon" x-text="isTodayChecked ? '✅' : '⏰'"></span>
+            <div class="today-banner-text">
+                <strong x-text="isTodayChecked ? '今日训练已完成，太棒了！' : '今天还没打卡哦，别忘记完成今日训练！'"></strong>
+                <small x-text="isTodayChecked ? '继续保持，向着目标前进 💪' : '点击下方日历中高亮的「今天」格子即可打卡 🔥'"></small>
+            </div>
+            <button type="button" class="btn-warning"
+                    x-show="!isTodayChecked"
+                    :disabled="busy"
+                    @click="quickCheckinToday()"
+                    x-text="busy ? '打卡中...' : '⚡ 立即打卡'"></button>
+        </div>
 
         <!-- 操作栏 -->
         <div class="plan-actions">
@@ -147,12 +175,30 @@
                     <span class="cal-weekday">{{ day.weekday }}</span>
                     <span class="cal-daynum">{{ day.day }}</span>
                     <span class="cal-type">{{ day.type }}</span>
-                    {% if day.is_checked %}<span class="cal-check">✓</span>{% endif %}
+                    {% if day.is_checked %}<span class="cal-check">✓</span>{% elif day.is_today %}<span class="cal-check">⏰</span>{% endif %}
                 </div>
                 {% endfor %}
             </div>
         </div>
         {% endif %}
+
+        <!-- 选中日打卡面板 -->
+        <div class="day-detail-panel" x-show="activeDay" x-cloak>
+            <template x-for="day in days" :key="day.date">
+                <div x-show="day.date === activeDay" class="day-detail-card">
+                    <div class="day-detail-head">
+                        <span class="day-detail-date" x-text="day.date"></span>
+                        <span class="day-type-badge" :class="day.type" x-text="day.type"></span>
+                    </div>
+                    <button type="button" class="btn btn-success btn-sm"
+                            :disabled="busy"
+                            @click="toggle(day.date)">
+                        <span x-show="!day.is_checked">✅ 完成今日训练</span>
+                        <span x-show="day.is_checked">✓ 已打卡（点击取消）</span>
+                    </button>
+                </div>
+            </template>
+        </div>
 
         <!-- 每日详情 -->
         {% if weekly_schedule %}
@@ -188,6 +234,56 @@
     </div>
     {% endif %}
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('alpine:init', () => {
+  Alpine.data('planCheckin', () => ({
+    activeDay: null,
+    showFeedback: false,
+    days: {{ calendar_days | tojson | safe }} || [],
+    busy: false,
+
+    get isTodayChecked() {
+      const today = this.days.find(d => d.is_today);
+      return today ? today.is_checked : false;
+    },
+    get hasToday() {
+      return this.days.some(d => d.is_today);
+    },
+
+    quickCheckinToday() {
+      const today = this.days.find(d => d.is_today);
+      if (today) this.toggle(today.date);
+    },
+
+    toggle(date) {
+      this.busy = true;
+      const day = this.days.find(d => d.date === date);
+      const fd = new URLSearchParams();
+      fd.append('date', date);
+      fd.append('csrf_token', '{{ csrf_token }}');
+      fetch('/api/plan/checkin', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: fd.toString(),
+      }).then(r => r.json()).then(d => {
+        this.busy = false;
+        if (d.success && day) {
+          day.is_checked = d.checked;
+          $store.toast.show(d.checked ? '✅ 打卡成功' : '已取消打卡', 'success');
+        } else if (!d.success) {
+          $store.toast.show(d.error || '操作失败', 'error');
+        }
+      }).catch(() => {
+        this.busy = false;
+        $store.toast.show('网络错误', 'error');
+      });
+    },
+  }));
+});
+</script>
 {% endblock %}
 
 {% block bottom_nav %}

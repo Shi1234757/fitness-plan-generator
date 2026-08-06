@@ -89,6 +89,56 @@
             </form>
         </div>
 
+        <!-- 饮食打卡日历（28 天） -->
+        <div x-data="dietCheckin">
+            <div class="stats-row">
+                <div class="stat-card">
+                    <span class="stat-num" x-text="streak"></span>
+                    <span class="stat-label">连续打卡(天)</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-num" x-text="checkedCount"></span>
+                    <span class="stat-label">28天已打卡</span>
+                </div>
+            </div>
+
+            {% if diet_calendar_days %}
+            <div class="calendar-section">
+                <h3>📅 28天饮食打卡</h3>
+                <div class="calendar-grid">
+                    {% for day in diet_calendar_days %}
+                    <div class="calendar-day {{ day.color }} {{ 'today' if day.is_today }} {{ 'checked' if day.is_checked }}"
+                         @click="activeDay = '{{ day.date }}'"
+                         :class="{'day-active': activeDay === '{{ day.date }}'}">
+                        <span class="cal-weekday">{{ day.weekday }}</span>
+                        <span class="cal-daynum">{{ day.day }}</span>
+                        <span class="cal-type">{{ day.type }}</span>
+                        {% if day.is_checked %}<span class="cal-check">✓</span>{% endif %}
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+
+            <!-- 选中日打卡面板 -->
+            <div class="day-detail-panel" x-show="activeDay" x-cloak>
+                <template x-for="day in days" :key="day.date">
+                    <div x-show="day.date === activeDay" class="day-detail-card">
+                        <div class="day-detail-head">
+                            <span class="day-detail-date" x-text="day.date"></span>
+                            <span class="day-type-badge" :class="day.type" x-text="day.type"></span>
+                        </div>
+                        <button type="button" class="btn btn-success btn-sm"
+                                :disabled="busy"
+                                @click="toggle(day.date)">
+                            <span x-show="!day.is_checked">✅ 完成饮食打卡</span>
+                            <span x-show="day.is_checked">✓ 已打卡（点击取消）</span>
+                        </button>
+                    </div>
+                </template>
+            </div>
+        </div>
+
         <!-- AI 建议 -->
         {% if ai_advice or ai_highlight %}
         <div class="ai-advice-card">
@@ -172,6 +222,45 @@
     </div>
     {% endif %}
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('alpine:init', () => {
+  Alpine.data('dietCheckin', () => ({
+    activeDay: null,
+    days: {{ diet_calendar_days | tojson | safe }} || [],
+    streak: {{ diet_streak }},
+    busy: false,
+    get checkedCount() {
+      return this.days.filter(d => d.is_checked).length;
+    },
+    toggle(date) {
+      this.busy = true;
+      const day = this.days.find(d => d.date === date);
+      const fd = new URLSearchParams();
+      fd.append('date', date);
+      fd.append('csrf_token', '{{ csrf_token }}');
+      fetch('/api/diet/checkin', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: fd.toString(),
+      }).then(r => r.json()).then(d => {
+        this.busy = false;
+        if (d.success && day) {
+          day.is_checked = d.checked;
+          $store.toast.show(d.checked ? '✅ 饮食打卡成功' : '已取消打卡', 'success');
+        } else {
+          $store.toast.show(d.error || '操作失败', 'error');
+        }
+      }).catch(() => {
+        this.busy = false;
+        $store.toast.show('网络错误', 'error');
+      });
+    },
+  }));
+});
+</script>
 {% endblock %}
 
 {% block bottom_nav %}

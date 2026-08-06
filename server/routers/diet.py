@@ -6,6 +6,7 @@
 """
 import json
 import time
+from datetime import datetime
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
@@ -265,6 +266,16 @@ async def diet_page(request: Request):
     diet = diet_row["diet_data"] if diet_row and diet_row.get("diet_data") else None
 
     csrf_token = generate_csrf_token()
+    # 打卡统计：饮食连续天数 + 今日是否已打卡
+    from server.db_adapter import get_diet_checkin_streak
+    diet_streak = get_diet_checkin_streak(db, user["id"])
+    today_str = datetime.now().date().isoformat()
+    diet_checked_today = bool(db.fetchone(
+        "SELECT 1 FROM diet_log WHERE user_id = %s AND date_str = %s AND meal_key = 'day' LIMIT 1",
+        (user["id"], today_str),
+    ))
+    # 饮食打卡日历（28 天，与训练页窗口一致）
+    diet_calendar_days = _build_diet_calendar_days(db, user["id"], diet_row.get("id")) if diet_row else None
     template = jinja_env.get_template("diet.html")
     html = template.render({
         "request": request,
@@ -280,6 +291,9 @@ async def diet_page(request: Request):
         "meal_labels": MEAL_LABELS,
         "ai_advice": diet.get("ai_advice", "") if diet else "",
         "ai_highlight": diet.get("ai_highlight", "") if diet else "",
+        "diet_streak": diet_streak,
+        "diet_checked_today": diet_checked_today,
+        "calendar_days": diet_calendar_days,
     })
     response = HTMLResponse(content=html)
     response.headers["Cache-Control"] = "no-store"
@@ -368,3 +382,70 @@ async def regenerate_diet(
         return JSONResponse({"success": True, "message": "饮食计划已根据建议重新生成"})
     except Exception as e:
         return JSONResponse({"error": f"生成失败：{str(e)[:100]}"}, status_code=500)
+
+
+@api_router.post("/checkin")
+async def checkin_diet(
+    request: Request,
+    date: str = Form(...),
+    csrf_token: str = Form(...),
+):
+    """饮食打卡：按天切换（已打卡则取消）"""
+    user = await get_current_user(request)
+    if not user:
+        return JSONResponse({"error": "未登录"}, status_code=401)
+    try:
+        verify_csrf(request, csrf_token)
+    except Exception:
+        return JSONResponse({"error": "安全校验失败"}, status_code=403)
+    from server.db_adapter import get_db_adapter, get_diet, toggle_diet_checkin
+    db = get_db_adapter()
+    diet_row = get_diet(db, user["id"])
+    diet_plan_id = diet_row["id"] if diet_row and diet_row.get("id") else None
+    try:
+        d = datetime.strptime(date, "%Y-%m-%d").date()
+    except ValueError:
+        return JSONResponse({"error": "日期格式错误"}, status_code=400)
+    checked, _ = toggle_diet_checkin(db, user["id"], d.isoformat(), diet_plan_id)
+    return JSONResponse({
+        "success": True,
+        "checked": checked,
+        "message": "已打卡" if checked else "已取消打卡",
+    })
+
+
+def _weekday_short(wd: int) -> str:
+    return ["一", "二", "三", "四", "五", "六", "日"][wd]
+
+
+def _build_diet_calendar_days(db, user_id, diet_plan_id=None):
+    """将 28 天饮食打卡数据转为日历展示用数组（窗口与训练页一致：本周一起 28 天）"""
+    from datetime import datetime, timedelta
+    from server.db_adapter import fetchall as db_fetchall
+
+    today = datetime.now().date()
+    base = today - timedelta(days=today.weekday())
+    end_date = base + timedelta(days=27)
+
+    try:
+        rows = db_fetchall(db,
+            "SELECT date_str FROM diet_log WHERE user_id = %s "
+            "AND date_str >= %s AND date_str <= %s",
+            (user_id, base.isoformat(), end_date.isoformat()))
+        checked_dates = {r["date_str"] for r in rows if r["date_str"]}
+    except Exception:
+        checked_dates = set()
+
+    days = []
+    for i in range(28):
+        d = base + timedelta(days=i)
+        days.append({
+            "date": d.isoformat(),
+            "day": d.day,
+            "weekday": _weekday_short(d.weekday()),
+            "type": "饮食",
+            "color": "diet",
+            "is_checked": d.isoformat() in checked_dates,
+            "is_today": d == today,
+        })
+    return days

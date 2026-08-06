@@ -41,7 +41,7 @@ async def plan_page(request: Request):
     if not user:
         return RedirectResponse(url="/auth/login")
 
-    from server.db_adapter import get_db_adapter, get_body_info, get_plan, get_setting
+    from server.db_adapter import get_db_adapter, get_body_info, get_plan, get_setting, get_checkin_streak
 
     db = get_db_adapter()
     body_info = get_body_info(db, user["id"])
@@ -69,6 +69,13 @@ async def plan_page(request: Request):
             calendar_days = _build_calendar_days(weekly_schedule, plan_overview, db, user["id"], plan["id"])
 
     calendar_dates = [d["date"] for d in calendar_days] if calendar_days else []
+    # 打卡统计：连续天数 + 28 天完成率
+    streak = 0
+    completion_rate = 0
+    if calendar_days:
+        checked_count = sum(1 for d in calendar_days if d["is_checked"])
+        completion_rate = round(checked_count / 28 * 100)
+        streak = get_checkin_streak(db, user["id"]).get("streak", 0)
     llm_enabled = get_setting(db, "llm_enabled") == "true"
 
     template = jinja_env.get_template("plan.html")
@@ -87,6 +94,8 @@ async def plan_page(request: Request):
         "confirmed": confirmed,
         "daily_reminder": daily_reminder,
         "llm_enabled": llm_enabled,
+        "streak": streak,
+        "completion_rate": completion_rate,
     })
     response = HTMLResponse(content=html)
     response.headers["Cache-Control"] = "no-store"
@@ -321,6 +330,36 @@ async def confirm_plan(
     plan_data["confirmed"] = True
     save_plan(db, user["id"], plan_data)
     return JSONResponse({"success": True, "message": "计划已确认，开始打卡吧！"})
+
+
+@api_router.post("/checkin")
+async def checkin_plan(
+    request: Request,
+    date: str = Form(...),
+    csrf_token: str = Form(...),
+):
+    """训练打卡：按天切换（已打卡则取消）"""
+    user = await get_current_user(request)
+    if not user:
+        return JSONResponse({"error": "未登录"}, status_code=401)
+    try:
+        verify_csrf(request, csrf_token)
+    except Exception:
+        return JSONResponse({"error": "安全校验失败"}, status_code=403)
+    from server.db_adapter import get_db_adapter, get_plan, toggle_checkin
+    db = get_db_adapter()
+    plan = get_plan(db, user["id"])
+    plan_id = plan["id"] if plan and plan.get("id") else None
+    try:
+        d = datetime.strptime(date, "%Y-%m-%d").date()
+    except ValueError:
+        return JSONResponse({"error": "日期格式错误"}, status_code=400)
+    checked, _ = toggle_checkin(db, user["id"], d.isoformat(), plan_id)
+    return JSONResponse({
+        "success": True,
+        "checked": checked,
+        "message": "已打卡" if checked else "已取消打卡",
+    })
 
 
 @api_router.get("/export")

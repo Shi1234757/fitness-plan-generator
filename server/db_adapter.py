@@ -383,6 +383,51 @@ def toggle_checkin(db: DBAdapter, user_id: int, date_str: str, plan_id: int = No
         return True, None
 
 
+def toggle_diet_checkin(db: DBAdapter, user_id: int, date_str: str, diet_plan_id: int = None):
+    """切换饮食打卡状态（按天整日，meal_key='day'）。返回 (checked_in, record_id)"""
+    existing = db.fetchone(
+        "SELECT id FROM diet_log WHERE user_id = %s AND date_str = %s AND meal_key = 'day'",
+        (user_id, date_str),
+    )
+    if existing:
+        db.execute("DELETE FROM diet_log WHERE id = %s", (existing["id"],))
+        return False, None
+    if diet_plan_id:
+        db.execute(
+            "INSERT INTO diet_log (user_id, diet_plan_id, date_str, meal_key, completed) "
+            "VALUES (%s, %s, %s, 'day', 1)",
+            (user_id, diet_plan_id, date_str),
+        )
+    else:
+        db.execute(
+            "INSERT INTO diet_log (user_id, date_str, meal_key, completed) "
+            "VALUES (%s, %s, 'day', 1)",
+            (user_id, date_str),
+        )
+    return True, None
+
+
+def get_diet_checkin_streak(db: DBAdapter, user_id: int):
+    """计算饮食连续打卡天数（按天整日，meal_key='day'）。返回 int"""
+    from datetime import datetime, timedelta
+    today = datetime.now().date()
+    streak = 0
+    for i in range(365):
+        check_date = today - timedelta(days=i)
+        row = db.fetchone(
+            "SELECT 1 FROM diet_log WHERE user_id = %s AND date_str = %s AND meal_key = 'day' LIMIT 1",
+            (user_id, check_date.isoformat()),
+        )
+        if row:
+            streak += 1
+        else:
+            if i == 0:
+                streak += 1
+            else:
+                break
+    return streak
+
+
 def get_checkin_dates(db: DBAdapter, user_id: int, start: str, end: str):
     """获取日期范围内的打卡日期"""
     rows = db.fetchall(

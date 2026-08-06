@@ -734,10 +734,13 @@ class PlanView:
 
         overview = plan["overview"]
 
-        # 1. 连续打卡条
+        # 1. 今日打卡高亮横幅
+        self._render_today_banner()
+
+        # 2. 连续打卡条
         self._render_streak_bar()
 
-        # 2. 4 周日历网格
+        # 3. 4 周日历网格
         self._render_calendar_grid(plan)
 
         # 3. 身体指标概览卡片
@@ -865,6 +868,101 @@ class PlanView:
                  font=Fonts.SMALL, fg=Colors.GOLD_PRIMARY,
                  bg=Colors.BG_SECONDARY).pack(side="left", padx=(6, 0))
 
+    def _render_today_banner(self):
+        """渲染今日打卡高亮横幅提示条
+        未打卡 → 橙色警示横幅 + 立即打卡按钮
+        已打卡 → 绿色祝贺横幅
+        非日历日期（今天不在计划范围内）→ 不显示
+        """
+        user_id = self.auth.get_current_user_id()
+        if not user_id:
+            return
+
+        today_str = datetime.now().date().isoformat()
+
+        # 检查今天是否在日历范围内
+        dates = self._get_calendar_dates()
+        if today_str not in dates:
+            return
+
+        today_checked = today_str in self._checked_dates
+
+        if today_checked:
+            # ✅ 已完成状态
+            banner = tk.Frame(self.plan_area, bg="#1B5E20")  # 深绿底
+            banner.pack(fill="x", pady=(0, 10))
+
+            inner = tk.Frame(banner, bg="#1B5E20")
+            inner.pack(fill="x", padx=PADDING_LARGE, pady=PADDING_MEDIUM)
+
+            # 左侧图标 + 文字
+            tk.Label(inner, text="✅", font=("Microsoft YaHei", 20),
+                     fg="#FFFFFF", bg="#1B5E20").pack(side="left", padx=(0, 12))
+
+            left_text = tk.Frame(inner, bg="#1B5E20")
+            left_text.pack(side="left")
+            tk.Label(left_text, text="今日训练已完成，太棒了！",
+                     font=("Microsoft YaHei", 16, "bold"),
+                     fg="#FFFFFF", bg="#1B5E20", anchor="w").pack(fill="x")
+            tk.Label(left_text, text="继续保持，向着目标前进 💪",
+                     font=Fonts.SMALL,
+                     fg="#A5D6A7", bg="#1B5E20", anchor="w").pack(fill="x", pady=(2, 0))
+
+            # 右侧统计
+            right_frame = tk.Frame(inner, bg="#1B5E20")
+            right_frame.pack(side="right")
+
+            streak = self.auth.db.get_checkin_streak(user_id)
+            total = self.auth.db.get_all_time_checkin_count(user_id)
+            tk.Label(right_frame, text=f"连续 {streak} 天 | 累计 {total} 次",
+                     font=Fonts.SMALL,
+                     fg="#C8E6C9", bg="#1B5E20").pack()
+
+        else:
+            # ⚡ 未打卡状态 — 警示横幅
+            banner = tk.Frame(self.plan_area, bg="#E65100")  # 深橙底
+            banner.pack(fill="x", pady=(0, 10))
+
+            inner = tk.Frame(banner, bg="#E65100")
+            inner.pack(fill="x", padx=PADDING_LARGE, pady=PADDING_MEDIUM)
+
+            # 左侧图标 + 文字
+            tk.Label(inner, text="⏰", font=("Microsoft YaHei", 20),
+                     fg="#FFFFFF", bg="#E65100").pack(side="left", padx=(0, 12))
+
+            left_text = tk.Frame(inner, bg="#E65100")
+            left_text.pack(side="left")
+            tk.Label(left_text, text="今天还没打卡哦，别忘记完成今日训练！",
+                     font=("Microsoft YaHei", 16, "bold"),
+                     fg="#FFFFFF", bg="#E65100", anchor="w").pack(fill="x")
+            tk.Label(left_text, text="点击日历中「今天」的格子即可打卡 🔥",
+                     font=Fonts.SMALL,
+                     fg="#FFCC80", bg="#E65100", anchor="w").pack(fill="x", pady=(2, 0))
+
+            # 右侧立即打卡按钮
+            quick_btn = tk.Button(inner, text="⚡ 立即打卡",
+                                  font=("Microsoft YaHei", 12, "bold"),
+                                  fg="#FFFFFF", bg="#FF8C00",
+                                  activebackground="#FF6D00", activeforeground="#FFFFFF",
+                                  relief="flat", bd=0, padx=20, pady=8,
+                                  cursor="hand2",
+                                  command=lambda: self._quick_checkin_today(today_str, banner))
+            quick_btn.pack(side="right")
+
+    def _quick_checkin_today(self, today_str, banner_frame):
+        """横幅「立即打卡」按钮的回调 — 完整刷新整个计划视图"""
+        user_id = self.auth.get_current_user_id()
+        if not user_id or not self.current_plan:
+            return
+
+        self.auth.db.toggle_workout_checkin(user_id, today_str)
+        # 刷新 checked_dates 缓存
+        self._checked_dates = self.auth.db.get_checkin_dates_range(
+            user_id, self._start_date, self._end_date
+        )
+        # 完整重建整个计划视图（同步横幅 + streak + 日历）
+        self._render_plan(self.current_plan)
+
     def _render_calendar_grid(self, plan):
         """渲染 7 列 × 4 行的 4 周日历网格"""
         schedule = plan.get("weekly_schedule", [])
@@ -938,14 +1036,20 @@ class PlanView:
 
                 # 格子背景色
                 if is_checked:
-                    cell_bg = "#2D3A1F"  # 深绿色
+                    cell_bg = "#2D3A1F"  # 深绿色（已打卡）
+                elif is_today:
+                    cell_bg = "#3E2723"  # 深橙棕底（今天未打卡 → 警示感）
                 else:
                     cell_bg = Colors.BG_SECONDARY
 
                 # 格子边框色
                 if is_today:
-                    border_color = Colors.GOLD_PRIMARY
-                    border_width = 2
+                    if is_checked:
+                        border_color = Colors.GOLD_PRIMARY
+                        border_width = 2
+                    else:
+                        border_color = "#FF6D00"  # 橙色粗边框（今天未打卡 → 突出提醒）
+                        border_width = 3
                 elif is_checked:
                     border_color = "#3D8B40"
                     border_width = 1
@@ -966,16 +1070,21 @@ class PlanView:
                 except (ValueError, TypeError):
                     date_display = "—"
 
+                date_label_color = Colors.GOLD_PRIMARY if (is_today and is_checked) else \
+                                  "#FFFFFF" if is_today else Colors.TEXT_PRIMARY
                 date_label = tk.Label(cell, text=date_display,
                                       font=("Microsoft YaHei", 11, "bold"),
-                                      fg=Colors.TEXT_PRIMARY if not is_today else Colors.GOLD_PRIMARY,
+                                      fg=date_label_color,
                                       bg=cell_bg, anchor="nw")
                 date_label.place(x=4, y=2)
 
-                # 已打卡 ✓
+                # 右上角图标：已打卡 ✓ / 今天未打卡 ⏰
                 if is_checked:
                     tk.Label(cell, text="✓", font=("Microsoft YaHei", 14, "bold"),
                              fg=Colors.SUCCESS, bg=cell_bg).place(relx=0.95, y=2, anchor="ne")
+                elif is_today:
+                    tk.Label(cell, text="⏰", font=("Microsoft YaHei", 14),
+                             fg="#FF8A65", bg=cell_bg).place(relx=0.95, y=2, anchor="ne")
 
                 # 训练类型标签
                 tag_color = tag_colors.get(tag, "#555555")
@@ -997,8 +1106,11 @@ class PlanView:
 
                 # 今天标记
                 if is_today:
-                    tk.Label(cell, text="今天", font=("Microsoft YaHei", 7),
-                             fg=Colors.GOLD_PRIMARY, bg=cell_bg).place(relx=0.95, rely=0.95, anchor="se")
+                    today_label_fg = Colors.GOLD_PRIMARY if is_checked else "#FFFFFF"
+                    today_label_bg = cell_bg if is_checked else "#FF6D00"
+                    tk.Label(cell, text="今天", font=("Microsoft YaHei", 7, "bold"),
+                             fg=today_label_fg, bg=today_label_bg,
+                             padx=3, pady=1).place(relx=0.95, rely=0.95, anchor="se")
 
     def _build_exercise_video_map(self, plan):
         """根据计划数据建立动作名到视频链接的映射；缺失时尝试从动作库补齐。"""
