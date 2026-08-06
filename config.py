@@ -218,5 +218,5 @@ DB_TYPE = "sqlite"
 PG_HOST = "localhost"
 PG_PORT = 5432
 PG_USER = "postgres"
-PG_PASSWORD = "postgres"
+PG_PASSWORD = "20050507"
 PG_DBNAME = "fitness_planner"

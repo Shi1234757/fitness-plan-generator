@@ -1,0 +1,471 @@
+/* ============================================================
+   健身计划生成器 - 黑金主题 CSS
+   移动优先 (Mobile-first) + 黑金配色
+   ============================================================ */
+
+/* ── CSS Variables ─────────────────────────────────────── */
+:root {
+    /* 背景 */
+    --bg-main: #1A1A1A;
+    --bg-secondary: #2D2D2D;
+    --bg-tertiary: #3A3A3A;
+    --bg-sidebar: #151515;
+    --bg-hover: #353535;
+
+    /* 金色 */
+    --gold-primary: #D4A843;
+    --gold-hover: #E8C56D;
+    --gold-active: #B8922E;
+
+    /* 文字 */
+    --text-primary: #F0F0F0;
+    --text-secondary: #B0B0B0;
+    --text-disabled: #6A6A6A;
+
+    /* 状态色 */
+    --success: #4CAF50;
+    --warning: #FF9800;
+    --error: #F44336;
+
+    /* 边框 */
+    --border: #555555;
+    --border-light: #444444;
+
+    /* 布局 */
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* ── Reset ─────────────────────────────────────────────── */
+*, *::before, *::after {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+html {
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Microsoft YaHei", sans-serif;
+    background: var(--bg-main);
+    color: var(--text-primary);
+    min-height: 100vh;
+    min-height: 100dvh;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+}
+
+a {
+    color: var(--gold-primary);
+    text-decoration: none;
+}
+
+/* ── 认证页 ─────────────────────────────────────────────── */
+.auth-page {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: 20px;
+}
+
+.auth-card {
+    background: var(--bg-secondary);
+    border-radius: var(--radius-lg);
+    padding: 32px 24px;
+    width: 100%;
+    max-width: 400px;
+    border: 1px solid var(--border-light);
+}
+
+.auth-header {
+    text-align: center;
+    margin-bottom: 28px;
+}
+
+.app-icon {
+    font-size: 48px;
+    margin-bottom: 8px;
+}
+
+.app-name {
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: var(--gold-primary);
+    margin-bottom: 4px;
+}
+
+.app-subtitle {
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+}
+
+.auth-footer {
+    text-align: center;
+    margin-top: 20px;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+}
+
+.link-gold {
+    color: var(--gold-primary);
+    font-weight: 600;
+}
+
+/* ── 表单 ──────────────────────────────────────────────── */
+.auth-form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.form-group label {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    font-weight: 500;
+}
+
+.form-input {
+    width: 100%;
+    height: 48px;
+    padding: 0 14px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: 1rem;
+    outline: none;
+    transition: border-color 0.2s;
+    /* 虚拟键盘适配：聚焦时自动滚动 */
+    scroll-margin-bottom: 20px;
+}
+
+.form-input:focus {
+    border-color: var(--gold-primary);
+    box-shadow: 0 0 0 2px rgba(212, 168, 67, 0.15);
+}
+
+.form-input::placeholder {
+    color: var(--text-disabled);
+}
+
+.form-hint {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    min-height: 18px;
+}
+
+/* ── 按钮 ──────────────────────────────────────────────── */
+.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 48px;
+    padding: 0 24px;
+    border: none;
+    border-radius: var(--radius-sm);
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s, opacity 0.2s;
+    user-select: none;
+}
+
+.btn:active {
+    transform: scale(0.98);
+}
+
+.btn-primary {
+    background: var(--gold-primary);
+    color: var(--bg-main);
+}
+
+.btn-primary:hover {
+    background: var(--gold-hover);
+}
+
+.btn-primary:active {
+    background: var(--gold-active);
+}
+
+.btn-primary:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.btn-full {
+    width: 100%;
+}
+
+.btn-text {
+    background: transparent;
+    color: var(--text-secondary);
+    height: auto;
+    padding: 8px 12px;
+    font-size: 0.875rem;
+    font-weight: 400;
+}
+
+.btn-text:hover {
+    color: var(--text-primary);
+}
+
+/* ── 提示框 ────────────────────────────────────────────── */
+.alert {
+    padding: 12px 16px;
+    border-radius: var(--radius-sm);
+    margin-bottom: 16px;
+    font-size: 0.875rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.alert-error {
+    background: rgba(244, 67, 54, 0.15);
+    color: var(--error);
+    border: 1px solid rgba(244, 67, 54, 0.3);
+}
+
+.alert-close {
+    background: none;
+    border: none;
+    color: inherit;
+    font-size: 1.25rem;
+    cursor: pointer;
+    padding: 0 4px;
+    opacity: 0.7;
+}
+
+.alert-close:hover {
+    opacity: 1;
+}
+
+/* ── 主页 ──────────────────────────────────────────────── */
+.home-page {
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding-bottom: calc(70px + var(--safe-bottom));
+}
+
+/* 顶部导航 */
+.home-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    background: var(--bg-sidebar);
+    border-bottom: 1px solid var(--border-light);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+}
+
+.header-logo {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.logo-icon {
+    font-size: 1.5rem;
+}
+
+.logo-text {
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: var(--gold-primary);
+}
+
+.header-actions {
+    display: flex;
+    align-items: center;
+}
+
+/* 欢迎区 */
+.welcome-section {
+    padding: 24px 16px 20px;
+}
+
+.welcome-title {
+    font-size: 1.5rem;
+    font-weight: 700;
+    margin-bottom: 4px;
+}
+
+.welcome-sub {
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    margin-bottom: 16px;
+}
+
+.streak-bar-placeholder {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 16px;
+    background: linear-gradient(135deg, rgba(212, 168, 67, 0.1), rgba(212, 168, 67, 0.05));
+    border: 1px solid rgba(212, 168, 67, 0.2);
+    border-radius: var(--radius-md);
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+}
+
+.streak-icon {
+    font-size: 1.25rem;
+}
+
+/* 功能卡片 */
+.feature-cards {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    padding: 0 16px 24px;
+}
+
+.feature-card {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    padding: 20px 16px;
+    text-align: center;
+    position: relative;
+    opacity: 0.6;
+}
+
+.feature-card .card-icon {
+    font-size: 2rem;
+    margin-bottom: 8px;
+}
+
+.feature-card h3 {
+    font-size: 0.95rem;
+    font-weight: 600;
+    margin-bottom: 6px;
+    color: var(--text-primary);
+}
+
+.feature-card p {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    line-height: 1.5;
+}
+
+.card-badge {
+    display: inline-block;
+    margin-top: 10px;
+    padding: 3px 10px;
+    font-size: 0.7rem;
+    color: var(--gold-primary);
+    border: 1px solid rgba(212, 168, 67, 0.3);
+    border-radius: 12px;
+}
+
+/* 底部导航 */
+.bottom-nav {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
+    height: 60px;
+    padding-bottom: var(--safe-bottom);
+    background: var(--bg-sidebar);
+    border-top: 1px solid var(--border-light);
+    z-index: 10;
+}
+
+.nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 6px 12px;
+    color: var(--text-disabled);
+    font-size: 0.7rem;
+    text-decoration: none;
+    transition: color 0.2s;
+}
+
+.nav-item.active {
+    color: var(--gold-primary);
+}
+
+.nav-item .nav-icon {
+    font-size: 1.3rem;
+}
+
+.nav-item .nav-label {
+    font-size: 0.7rem;
+}
+
+/* ── 响应式：大屏 ───────────────────────────────────────── */
+@media (min-width: 768px) {
+    .auth-card {
+        padding: 40px 36px;
+    }
+
+    .feature-cards {
+        grid-template-columns: repeat(4, 1fr);
+        max-width: 900px;
+        margin: 0 auto;
+    }
+
+    .welcome-section {
+        max-width: 900px;
+        margin: 0 auto;
+        padding-left: 20px;
+        padding-right: 20px;
+    }
+
+    .home-header {
+        padding: 12px 24px;
+    }
+
+    .bottom-nav {
+        max-width: 500px;
+        left: 50%;
+        transform: translateX(-50%);
+        border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    }
+}
+
+/* ── 虚拟键盘适配 ───────────────────────────────────────── */
+@media (max-height: 600px) {
+    /* 小屏设备（如横屏手机），认证页卡片缩小 padding */
+    .auth-card {
+        padding: 20px 16px;
+    }
+
+    .auth-header {
+        margin-bottom: 16px;
+    }
+
+    .app-icon {
+        font-size: 36px;
+    }
+}
+
+/* 输入框聚焦时确保不被键盘遮挡 */
+@media (pointer: coarse) {
+    .form-input:focus {
+        position: relative;
+        z-index: 100;
+    }
+}

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}登录 - 健身计划生成器{% endblock %}
+
+{% block body %}
+<div class="auth-page">
+    <div class="auth-card">
+        <div class="auth-header">
+            <div class="app-icon">🏋️</div>
+            <h1 class="app-name">健身计划生成器</h1>
+            <p class="app-subtitle">登录你的账户</p>
+        </div>
+
+        {% if error %}
+        <div class="alert alert-error" x-data="{ show: true }" x-show="show">
+            <span>{{ error }}</span>
+            <button type="button" class="alert-close" @click="show = false">&times;</button>
+        </div>
+        {% endif %}
+
+        <form class="auth-form" method="POST" action="/auth/login">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+            <div class="form-group">
+                <label for="username">用户名</label>
+                <input
+                    type="text" id="username" name="username"
+                    placeholder="请输入用户名"
+                    required autocomplete="username"
+                    inputmode="text"
+                    class="form-input"
+                >
+            </div>
+
+            <div class="form-group">
+                <label for="password">密码</label>
+                <input
+                    type="password" id="password" name="password"
+                    placeholder="请输入密码"
+                    required autocomplete="current-password"
+                    class="form-input"
+                >
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-full">
+                登 录
+            </button>
+        </form>
+
+        <div class="auth-footer">
+            还没有账号？<a href="/auth/register" class="link-gold">立即注册</a>
+        </div>
+    </div>
+</div>
+{% endblock %}

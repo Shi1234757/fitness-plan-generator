@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}主页 - 健身计划生成器{% endblock %}
+
+{% block body %}
+<div class="home-page">
+    <!-- 顶部导航 -->
+    <header class="home-header">
+        <div class="header-logo">
+            <span class="logo-icon">🏋️</span>
+            <span class="logo-text">健身计划</span>
+        </div>
+        <div class="header-actions">
+            <form method="POST" action="/auth/logout" style="display:inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-text">退出</button>
+            </form>
+        </div>
+    </header>
+
+    <!-- 欢迎区 -->
+    <section class="welcome-section">
+        <h2 class="welcome-title">你好，{{ user.username }}</h2>
+        <p class="welcome-sub">准备好今天的训练了吗？</p>
+
+        <!-- 阶段二占位：训练连续打卡条 -->
+        <div class="streak-bar-placeholder">
+            <span class="streak-icon">🔥</span>
+            <span>打卡系统即将上线</span>
+        </div>
+    </section>
+
+    <!-- 功能卡片区 -->
+    <section class="feature-cards">
+        <div class="feature-card disabled">
+            <div class="card-icon">📋</div>
+            <h3>身体信息</h3>
+            <p>填写身高体重，计算 BMR 和 TDEE</p>
+            <span class="card-badge">即将上线</span>
+        </div>
+
+        <div class="feature-card disabled">
+            <div class="card-icon">💪</div>
+            <h3>训练计划</h3>
+            <p>根据你的目标生成个性化训练计划</p>
+            <span class="card-badge">即将上线</span>
+        </div>
+
+        <div class="feature-card disabled">
+            <div class="card-icon">🥗</div>
+            <h3>饮食推荐</h3>
+            <p>智能搭配每日菜单，无需纠结吃什么</p>
+            <span class="card-badge">即将上线</span>
+        </div>
+
+        <div class="feature-card disabled">
+            <div class="card-icon">📊</div>
+            <h3>历史记录</h3>
+            <p>追踪体重变化和训练进度</p>
+            <span class="card-badge">即将上线</span>
+        </div>
+    </section>
+
+    <!-- 底部导航占位 -->
+    <nav class="bottom-nav">
+        <a class="nav-item active" href="/home">
+            <span class="nav-icon">🏠</span>
+            <span class="nav-label">首页</span>
+        </a>
+        <a class="nav-item disabled" href="#">
+            <span class="nav-icon">💪</span>
+            <span class="nav-label">训练</span>
+        </a>
+        <a class="nav-item disabled" href="#">
+            <span class="nav-icon">🥗</span>
+            <span class="nav-label">饮食</span>
+        </a>
+        <a class="nav-item disabled" href="#">
+            <span class="nav-icon">👤</span>
+            <span class="nav-label">我的</span>
+        </a>
+    </nav>
+</div>
+{% endblock %}
