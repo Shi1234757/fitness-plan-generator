@@ -555,3 +555,33 @@ body {
 @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
 [x-cloak] { display: none !important; }
+
+/* 生成中全屏遮罩（不改动原有布局，仅覆盖在最上层） */
+.gen-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(255, 255, 255, 0.85);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    z-index: 10000;
+}
+.gen-overlay p {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: #2b3a55;
+}
+.gen-spinner {
+    width: 46px;
+    height: 46px;
+    border: 4px solid #e3e8f0;
+    border-top-color: #4f7cff;
+    border-radius: 50%;
+    animation: gen-spin 0.9s linear infinite;
+}
+@keyframes gen-spin {
+    to { transform: rotate(360deg); }
+}

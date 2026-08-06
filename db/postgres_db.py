@@ -44,7 +44,9 @@ class PostgresDatabase:
             host=host, port=port, user=user,
             password=password, dbname=dbname
         )
-        self.conn.autocommit = False
+        # 开 autocommit：本应用用单条语句为主，避免某条 SQL 出错后
+        # 事务处于中止态导致后续所有查询报 InFailedSqlTransaction。
+        self.conn.autocommit = True
         self._create_tables()
         self._seed_exercises()
 
@@ -127,6 +129,13 @@ class PostgresDatabase:
                 is_builtin      INTEGER NOT NULL DEFAULT 0,
                 user_id         INTEGER REFERENCES users(id),
                 created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+            )
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS settings (
+                key   VARCHAR(100) PRIMARY KEY,
+                value TEXT NOT NULL
             )
         """)
 

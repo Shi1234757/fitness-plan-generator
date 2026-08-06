@@ -4,6 +4,10 @@
 
 {% block content %}
 <div class="diet-page">
+    <div class="gen-overlay" x-show="$store.gen.loading" x-cloak>
+        <div class="gen-spinner"></div>
+        <p>正在生成你的专属饮食方案，请稍候…</p>
+    </div>
     <div class="page-header">
         <h1>🍎 饮食推荐</h1>
         <p class="page-subtitle">根据你的目标定制的营养方案</p>
@@ -42,9 +46,10 @@
               @submit="
                 if(generating){$event.preventDefault();return;}
                 generating=true;
-                fetch('/api/diet/generate',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new FormData($el)})
-                .then(r=>r.json()).then(d=>{generating=false;if(d.success)location.reload();else alert(d.error||'失败');})
-                .catch(()=>{generating=false;alert('错误');});
+                $store.gen.on();
+                fetch('/api/diet/generate',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(new FormData($el)).toString()})
+                .then(r=>r.json()).then(d=>{generating=false;$store.gen.off();if(d.success)location.reload();else alert(d.error||'失败');})
+                .catch(()=>{generating=false;$store.gen.off();alert('错误');});
                 $event.preventDefault();
               ">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -66,16 +71,18 @@
                   @submit="
                     if(regenerating){$event.preventDefault();return;}
                     regenerating=true;
-                    const fb = document.getElementById('dietFeedback')?.value||'';
-                    fetch('/api/diet/regenerate',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new FormData($el)+'&feedback='+encodeURIComponent(fb)})
-                    .then(r=>r.json()).then(d=>{regenerating=false;if(d.success)location.reload();else alert(d.error||'失败');})
-                    .catch(()=>{regenerating=false;alert('错误');});
+                    $store.gen.on();
+                    const fd = new FormData($el);
+                    fetch('/api/diet/regenerate',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body: new URLSearchParams(fd).toString()})
+                    .then(r=>r.json()).then(d=>{regenerating=false;$store.gen.off();if(d.success)location.reload();else alert(d.error||'失败');})
+                    .catch(()=>{regenerating=false;$store.gen.off();alert('错误');});
                     $event.preventDefault();
                   ">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="btn btn-outline btn-sm"
                         :disabled="regenerating">
-                    🔄 重新生成
+                    <span x-show="!regenerating">🔄 重新生成</span>
+                    <span x-show="regenerating">生成中...</span>
                 </button>
                 <input type="text" id="dietFeedback" name="feedback" placeholder="想让 AI 怎么调整？（可选）"
                        class="feedback-input">

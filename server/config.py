@@ -23,11 +23,9 @@ _load_dotenv()
 
 # ── 数据库配置 ──────────────────────────────────────────
 
-# 本地双击即用：默认 SQLite（无需安装数据库）。
-# 如需使用 PostgreSQL，请在 .env 中设置 DB_TYPE=postgresql。
-# 注意：PostgreSQL 模式需要 db/postgres_db.py 模块（当前仓库未包含），
-# 本地使用请保持为 sqlite。
-DB_TYPE = os.getenv("DB_TYPE", "sqlite").lower()
+# 默认 PostgreSQL（本机已安装并在 127.0.0.1:5432 运行，库 fitness_planner 存在、可连接）。
+# 如需改用本地零配置的 SQLite，设置 DB_TYPE=sqlite 即可。
+DB_TYPE = os.getenv("DB_TYPE", "postgresql").lower()
 
 # PostgreSQL（默认）
 PG_HOST = os.getenv("PG_HOST", "127.0.0.1")

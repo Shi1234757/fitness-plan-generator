@@ -282,6 +282,7 @@ async def diet_page(request: Request):
         "ai_highlight": diet.get("ai_highlight", "") if diet else "",
     })
     response = HTMLResponse(content=html)
+    response.headers["Cache-Control"] = "no-store"
     response.set_cookie(
         key="csrf_token", value=csrf_token,
         httponly=True, samesite="lax", secure=False, max_age=86400,

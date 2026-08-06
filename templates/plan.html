@@ -4,6 +4,10 @@
 
 {% block content %}
 <div class="plan-page">
+    <div class="gen-overlay" x-show="$store.gen.loading" x-cloak>
+        <div class="gen-spinner"></div>
+        <p>正在生成你的专属训练计划，请稍候…</p>
+    </div>
     <div class="page-header">
         <h1>📋 训练计划</h1>
         <p class="page-subtitle">你的个性化 28 天训练安排</p>
@@ -31,15 +35,17 @@
               @submit="
                 if(generating) { $event.preventDefault(); return; }
                 generating = true;
+                $store.gen.on();
                 fetch('/api/plan/generate', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-                    body: new FormData($el),
+                    body: new URLSearchParams(new FormData($el)).toString(),
                 }).then(r => r.json()).then(data => {
                     generating = false;
+                    $store.gen.off();
                     if(data.success) location.reload();
                     else alert(data.error || '生成失败');
-                }).catch(() => { generating = false; alert('网络错误'); });
+                }).catch(() => { generating = false; $store.gen.off(); alert('网络错误'); });
                 $event.preventDefault();
               ">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -61,32 +67,38 @@
                   @submit="
                     if(regenerating){$event.preventDefault();return;}
                     regenerating=true;
+                    $store.gen.on();
                     const fb = document.getElementById('feedbackText')?.value||'';
+                    const fd = new FormData($el);
+                    fd.append('feedback', fb);
                     fetch('/api/plan/regenerate',{
                         method:'POST',
                         headers:{'Content-Type':'application/x-www-form-urlencoded'},
-                        body: new FormData($el)+'&feedback='+encodeURIComponent(fb),
+                        body: new URLSearchParams(fd).toString(),
                     }).then(r=>r.json()).then(d=>{
                         regenerating=false;
+                        $store.gen.off();
                         if(d.success)location.reload();
                         else alert(d.error||'失败');
-                    }).catch(()=>{regenerating=false;alert('错误');});
+                    }).catch(()=>{regenerating=false;$store.gen.off();alert('错误');});
                     $event.preventDefault();
                   ">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="use_llm" value="{{ 'true' if llm_enabled else 'false' }}">
                 <button type="submit" class="btn btn-outline btn-sm"
                         :disabled="regenerating">
-                    🔄 重新生成
+                    <span x-show="!regenerating">🔄 重新生成</span>
+                    <span x-show="regenerating">生成中...</span>
                 </button>
             </form>
 
             {% if not confirmed %}
             <form method="POST" action="/api/plan/confirm" id="confirmForm"
                   @submit="
-                    fetch('/api/plan/confirm',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new FormData($el)})
-                    .then(r=>r.json()).then(d=>{if(d.success)location.reload();})
-                    .catch(()=>{}); $event.preventDefault();
+                    $store.gen.on();
+                    fetch('/api/plan/confirm',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(new FormData($el)).toString()})
+                    .then(r=>r.json()).then(d=>{$store.gen.off();if(d.success)location.reload();else alert(d.error||'失败');})
+                    .catch(()=>{$store.gen.off();alert('错误');}); $event.preventDefault();
                   ">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="btn btn-success btn-sm">✅ 确认计划</button>

@@ -89,6 +89,7 @@ async def plan_page(request: Request):
         "llm_enabled": llm_enabled,
     })
     response = HTMLResponse(content=html)
+    response.headers["Cache-Control"] = "no-store"
     response.set_cookie(
         key="csrf_token", value=csrf_token,
         httponly=True, samesite="lax", secure=False, max_age=86400,
