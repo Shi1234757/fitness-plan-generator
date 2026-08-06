@@ -1,0 +1,189 @@
+{% extends "base.html" %}
+
+{% block title %}饮食推荐 - 健身计划生成器{% endblock %}
+
+{% block content %}
+<div class="diet-page">
+    <div class="page-header">
+        <h1>🍎 饮食推荐</h1>
+        <p class="page-subtitle">根据你的目标定制的营养方案</p>
+    </div>
+
+    <!-- 热量概览 -->
+    <div class="calorie-overview">
+        <div class="calorie-card tdee">
+            <span class="cal-label">TDEE (每日消耗)</span>
+            <span class="cal-value">{{ tdee }} <small>kcal</small></span>
+        </div>
+        <div class="calorie-card target">
+            <span class="cal-label">目标摄入</span>
+            <span class="cal-value">{{ target }} <small>kcal</small></span>
+        </div>
+        <div class="calorie-card goal-badge">
+            <span class="cal-label">当前目标</span>
+            <span class="cal-value">{{ goal }}</span>
+        </div>
+    </div>
+
+    {% if prefs %}
+    <div class="prefs-info">
+        <span>📌 忌口偏好：{{ '、'.join(prefs) if prefs else '无' }}</span>
+    </div>
+    {% endif %}
+
+    {% if not has_diet %}
+    <!-- 无饮食计划时 -->
+    <div class="empty-state">
+        <span class="empty-icon">🍎</span>
+        <h3>还没有饮食计划</h3>
+        <p>根据你的身体信息生成 7 天食谱推荐</p>
+        <form method="POST" action="/api/diet/generate" id="genDietForm"
+              x-data="{ generating: false }"
+              @submit="
+                if(generating){$event.preventDefault();return;}
+                generating=true;
+                fetch('/api/diet/generate',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new FormData($el)})
+                .then(r=>r.json()).then(d=>{generating=false;if(d.success)location.reload();else alert(d.error||'失败');})
+                .catch(()=>{generating=false;alert('错误');});
+                $event.preventDefault();
+              ">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn btn-primary btn-lg" :disabled="generating">
+                <span x-show="!generating">🥗 生成饮食计划</span>
+                <span x-show="generating">生成中...</span>
+            </button>
+        </form>
+    </div>
+
+    {% else %}
+    <!-- 有饮食计划时 -->
+    <div x-data="{ activeDay: 0 }">
+
+        <!-- 操作栏 -->
+        <div class="diet-actions">
+            <form method="POST" action="/api/diet/regenerate" id="regenDietForm"
+                  x-data="{ regenerating: false }"
+                  @submit="
+                    if(regenerating){$event.preventDefault();return;}
+                    regenerating=true;
+                    const fb = document.getElementById('dietFeedback')?.value||'';
+                    fetch('/api/diet/regenerate',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new FormData($el)+'&feedback='+encodeURIComponent(fb)})
+                    .then(r=>r.json()).then(d=>{regenerating=false;if(d.success)location.reload();else alert(d.error||'失败');})
+                    .catch(()=>{regenerating=false;alert('错误');});
+                    $event.preventDefault();
+                  ">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-outline btn-sm"
+                        :disabled="regenerating">
+                    🔄 重新生成
+                </button>
+                <input type="text" id="dietFeedback" name="feedback" placeholder="想让 AI 怎么调整？（可选）"
+                       class="feedback-input">
+            </form>
+        </div>
+
+        <!-- AI 建议 -->
+        {% if ai_advice or ai_highlight %}
+        <div class="ai-advice-card">
+            {% if ai_advice %}
+            <p class="ai-text">💡 {{ ai_advice }}</p>
+            {% endif %}
+            {% if ai_highlight %}
+            <p class="ai-highlight">⭐ 今日推荐：{{ ai_highlight }}</p>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        <!-- 营养概览 -->
+        {% if diet and diet.overview %}
+        <div class="nutrition-overview">
+            <h3>📊 营养概览（首日）</h4>
+            <div class="macro-grid">
+                <div class="macro-item protein">
+                    <span class="macro-value">{{ diet.overview.protein_g }}g</span>
+                    <span class="macro-label">蛋白质 ({{ diet.overview.protein_pct }}%)</span>
+                    <span class="macro-kcal">{{ diet.overview.protein_kcal }} kcal</span>
+                </div>
+                <div class="macro-item carbs">
+                    <span class="macro-value">{{ diet.overview.carbs_g }}g</span>
+                    <span class="macro-label">碳水 ({{ diet.overview.carbs_pct }}%)</span>
+                    <span class="macro-kcal">{{ diet.overview.carbs_kcal }} kcal</span>
+                </div>
+                <div class="macro-item fat">
+                    <span class="macro-value">{{ diet.overview.fat_g }}g</span>
+                    <span class="macro-label">脂肪 ({{ diet.overview.fat_pct }}%)</span>
+                    <span class="macro-kcal">{{ diet.overview.fat_kcal }} kcal</span>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
+        <!-- 7天标签页 -->
+        {% if diet and diet.weekly_diets %}
+        <div class="week-tabs">
+            {% for day in diet.weekly_diets %}
+            <button class="week-tab {{ 'active' if loop.index0 == 0 }}"
+                    @click="activeDay = {{ loop.index0 }}"
+                    :class="{'tab-active': activeDay === {{ loop.index0 }}}">
+                {{ day.day }}
+                <span class="tab-cal">{{ day.day_total }}kcal</span>
+            </button>
+            {% endfor %}
+        </div>
+
+        <!-- 每日餐食详情 -->
+        {% for day in diet.weekly_diets %}
+        <div class="day-meals" x-show="activeDay === {{ loop.index0 }}" x-cloak>
+            {% for meal_key, meal_info in day.meals.items() %}
+            <div class="meal-card">
+                <div class="meal-header">
+                    <span class="meal-name">{{ meal_labels.get(meal_key, meal_key) }}</span>
+                    <span class="meal-cal">{{ meal_info.calories }} kcal
+                        {% if meal_info.protein %} · P{{ meal_info.protein }}g{% endif %}
+                    </span>
+                </div>
+                {% if meal_info.foods %}
+                <div class="food-list">
+                    {% for food in meal_info.foods %}
+                    <div class="food-item">
+                        <span class="food-name">{{ food.name }}</span>
+                        <span class="food-amount">{{ food.amount }}</span>
+                        <span class="food-cal">{{ food.calories }} kcal</span>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% endif %}
+            </div>
+            {% endfor %}
+            <div class="day-total-bar">
+                <span>当日总计：{{ day.day_total }} kcal</span>
+            </div>
+        </div>
+        {% endfor %}
+        {% endif %}
+
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block bottom_nav %}
+<nav class="bottom-nav">
+    <a href="/home" class="nav-item">
+        <span class="nav-icon">🏠</span>
+        <span class="nav-label">首页</span>
+    </a>
+    <a href="/plan" class="nav-item">
+        <span class="nav-icon">📋</span>
+        <span class="nav-label">训练</span>
+    </a>
+    <a href="/diet" class="nav-item active">
+        <span class="nav-icon">🍎</span>
+        <span class="nav-label">饮食</span>
+    </a>
+    <a href="/exercise" class="nav-item">
+        <span class="nav-icon">🏋️</span>
+        <span class="nav-label">动作库</span>
+    </a>
+</nav>
+{% endblock %}

@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+
+{% block title %}身体信息 - 健身计划生成器{% endblock %}
+
+{% block content %}
+<div class="body-page">
+    <div class="page-header">
+        <h1>📋 身体信息</h1>
+        <p class="page-subtitle">填写你的基础数据，获取个性化训练与饮食计划</p>
+    </div>
+
+    {% if error %}
+    <div class="alert alert-error">{{ error }}</div>
+    {% endif %}
+    {% if success %}
+    <div class="alert alert-success">{{ success }}</div>
+    {% endif %}
+
+    <form method="POST" action="/body" class="body-form" id="bodyForm"
+          x-data="{
+              goal: '{{ initial.get('goal', '减脂') }}',
+              intensity: '{{ initial.get('intensity', '标准') }}',
+              gender: '{{ initial.get('gender', '男') }}',
+              dietaryPrefs: '{{ initial.get('dietaryPrefs', '') }}',
+              customPref: '',
+              hasPref(p){
+                  var a = this.dietaryPrefs ? this.dietaryPrefs.split(',').map(s=>s.trim()).filter(Boolean) : [];
+                  return a.indexOf(p) >= 0;
+              },
+              togglePref(p){
+                  var a = this.dietaryPrefs ? this.dietaryPrefs.split(',').map(s=>s.trim()).filter(Boolean) : [];
+                  var i = a.indexOf(p);
+                  if(i>=0) a.splice(i,1); else a.push(p);
+                  this.dietaryPrefs = a.join(',');
+              },
+              get allPrefs(){
+                  var a = this.dietaryPrefs ? this.dietaryPrefs.split(',').map(s=>s.trim()).filter(Boolean) : [];
+                  if(this.customPref && this.customPref.trim()) a.push(this.customPref.trim());
+                  return a.join(',');
+              }
+          }">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+        <!-- 基础数据 -->
+        <section class="form-section">
+            <h2 class="section-title">基础数据</h2>
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="height">身高 (cm)</label>
+                    <input type="number" id="height" name="height" required
+                           min="100" max="250" step="0.1"
+                           value="{{ initial.get('height', '') }}"
+                           placeholder="例如：175">
+                </div>
+                <div class="form-group">
+                    <label for="weight">体重 (kg)</label>
+                    <input type="number" id="weight" name="weight" required
+                           min="30" max="300" step="0.1"
+                           value="{{ initial.get('weight', '') }}"
+                           placeholder="例如：70">
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="age">年龄</label>
+                    <input type="number" id="age" name="age" required
+                           min="10" max="100"
+                           value="{{ initial.get('age', '') }}"
+                           placeholder="例如：25">
+                </div>
+                <div class="form-group">
+                    <label>性别</label>
+                    <div class="chip-group" role="radiogroup" aria-label="性别选择">
+                        {% for g in ['男', '女'] %}
+                        <button type="button" class="chip"
+                                :class="(gender === '{{ g }}') ? 'chip-active' : ''"
+                                @click="gender = '{{ g }}'"
+                                :aria-pressed="gender === '{{ g }}'">
+                            <input type="radio" name="gender" value="{{ g }}" class="chip-radio"
+                                   :checked="gender === '{{ g }}'" style="display:none">
+                            {{ g }}
+                        </button>
+                        {% endfor %}
+                    </div>
+                    <input type="hidden" name="gender" :value="gender" x-model="gender">
+                </div>
+            </div>
+        </section>
+
+        <!-- 训练目标 -->
+        <section class="form-section">
+            <h2 class="section-title">训练目标</h2>
+            <div class="chip-group" role="radiogroup" aria-label="训练目标选择">
+                {% for g in ['减脂', '增肌', '维持'] %}
+                <button type="button" class="chip chip-lg"
+                        :class="(goal === '{{ g }}') ? 'chip-active chip-primary' : ''"
+                        @click="goal = '{{ g }}'"
+                        :aria-pressed="goal === '{{ g }}'">
+                    <input type="radio" name="goal" value="{{ g }}" class="chip-radio"
+                           :checked="goal === '{{ g }}'" style="display:none">
+                    {{ g }}
+                </button>
+                {% endfor %}
+            </div>
+            <input type="hidden" name="goal" :value="goal" x-model="goal">
+        </section>
+
+        <!-- 训练强度 -->
+        <section class="form-section">
+            <h2 class="section-title">训练强度</h2>
+            <div class="chip-group" role="radiogroup" aria-label="训练强度选择">
+                {% for i in ['温和', '标准', '激进'] %}
+                <button type="button" class="chip"
+                        :class="(intensity === '{{ i }}') ? 'chip-active chip-warning' : ''"
+                        @click="intensity = '{{ i }}'"
+                        :aria-pressed="intensity === '{{ i }}'">
+                    <input type="radio" name="intensity_level" value="{{ i }}" class="chip-radio"
+                           :checked="intensity === '{{ i }}'" style="display:none">
+                    <span class="chip-label">{{ i }}</span>
+                    <span class="chip-desc">
+                        {% if i == '温和' %}轻松可持续{% elif i == '标准' %}推荐选择{% else %}快速见效{% endif %}
+                    </span>
+                </button>
+                {% endfor %}
+            </div>
+            <input type="hidden" name="intensity_level" :value="intensity" x-model="intensity">
+        </section>
+
+        <!-- 活动水平 & 职业 -->
+        <section class="form-section">
+            <h2 class="section-title">生活方式</h2>
+            <div class="form-group">
+                <label for="activity_level">活动水平</label>
+                <select id="activity_level" name="activity_level">
+                    {% for level, desc in activity_levels %}
+                    <option value="{{ level }}"
+                            {% if initial.get('activityLevel') == level %}selected{% endif %}>
+                        {{ level }} - {{ desc }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="occupation">职业（可选）</label>
+                <input type="text" id="occupation" name="occupation"
+                       value="{{ initial.get('occupation', '') }}"
+                       placeholder="例如：程序员、学生、教师">
+            </div>
+        </section>
+
+        <!-- 饮食偏好 -->
+        <section class="form-section">
+            <h2 class="section-title">饮食偏好 / 忌口</h2>
+            <p class="form-hint">选择你需要避开的食物（可多选），也可在下方补充其他忌口。</p>
+            <div class="chip-group" role="group" aria-label="饮食偏好选择">
+                {% for p in ['不吃辣', '海鲜过敏', '坚果过敏', '素食', '乳糖不耐', '无特定忌口'] %}
+                <button type="button" class="chip"
+                        :class="hasPref('{{ p }}') ? 'chip-active' : ''"
+                        @click="togglePref('{{ p }}')"
+                        :aria-pressed="hasPref('{{ p }}')">
+                    {{ p }}
+                </button>
+                {% endfor %}
+            </div>
+            <div class="form-group" style="margin-top:16px;">
+                <label for="dietary_custom">其他忌口（可选）</label>
+                <input type="text" id="dietary_custom" x-model="customPref"
+                       placeholder="例如：不吃香菜、对鸡蛋过敏">
+            </div>
+            <input type="hidden" name="dietary_prefs" :value="allPrefs">
+        </section>
+
+        <!-- 提交按钮 -->
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-block btn-lg">
+                保存身体信息
+            </button>
+        </div>
+    </form>
+</div>
+{% endblock %}
+
+{% block bottom_nav %}
+<nav class="bottom-nav">
+    <a href="/home" class="nav-item">
+        <span class="nav-icon">🏠</span>
+        <span class="nav-label">首页</span>
+    </a>
+    <a href="/plan" class="nav-item">
+        <span class="nav-icon">📋</span>
+        <span class="nav-label">训练</span>
+    </a>
+    <a href="/diet" class="nav-item">
+        <span class="nav-icon">🍎</span>
+        <span class="nav-label">饮食</span>
+    </a>
+    <a href="/exercise" class="nav-item active">
+        <span class="nav-icon">🏋️</span>
+        <span class="nav-label">动作库</span>
+    </a>
+</nav>
+{% endblock %}

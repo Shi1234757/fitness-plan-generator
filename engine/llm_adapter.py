@@ -37,7 +37,10 @@ class LLMAdapter:
         if self._db is None:
             return default
         try:
-            return self._db.get_setting(key) or default
+            # 注意：get_setting 是 server.db_adapter 的模块级函数，
+            # 不是 DBAdapter 实例方法，这里必须显式导入调用。
+            from server.db_adapter import get_setting
+            return get_setting(self._db, key) or default
         except Exception:
             return default
 

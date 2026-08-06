@@ -718,6 +718,17 @@ class PlanGenerator:
                 cloned["weekday"] = weekdays[i]
                 cloned["day_index"] = (week_num - 1) * 7 + i
 
+                # 计算色标 color（供模板 cal-{{ d.color }} 渲染）
+                _tag = cloned.get("tag", "") or cloned.get("type", "")
+                if "力量+有氧" in _tag or "力量+柔韧" in _tag:
+                    cloned["color"] = "mixed"
+                elif _tag == "有氧":
+                    cloned["color"] = "cardio"
+                elif _tag == "力量":
+                    cloned["color"] = "strength"
+                else:
+                    cloned["color"] = "rest"
+
                 all_days.append(cloned)
 
         return all_days

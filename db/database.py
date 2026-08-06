@@ -10,6 +10,7 @@ import hashlib
 import re
 from datetime import datetime
 from urllib.parse import urlparse
+from typing import Tuple, Optional, Dict, List, Any
 
 # 确保能找到项目根目录的 config 模块
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

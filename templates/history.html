@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}历史记录 - 健身计划生成器{% endblock %}
+
+{% block body %}
+<div class="app-shell">
+    <div class="top-nav">
+        <a class="nav-back" href="/home">← 返回</a>
+        <span class="nav-title">历史记录</span>
+        <span class="nav-spacer"></span>
+    </div>
+
+    <div class="page-content">
+        <!-- 训练计划 -->
+        <div class="page-card">
+            <div class="card-title">训练计划</div>
+            {% if plan %}
+            <div class="card-subtitle">生成于 {{ plan_created }}</div>
+            <div class="info-grid">
+                <div class="info-item">
+                    <span class="info-label">训练目标</span>
+                    <span class="info-value">{{ plan_goal or '—' }}</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">状态</span>
+                    <span class="info-value">已生成</span>
+                </div>
+            </div>
+            <a class="btn btn-secondary btn-full" href="/plan" style="margin-top:8px">查看计划</a>
+            {% else %}
+            <div class="card-subtitle">还没有生成训练计划</div>
+            <a class="btn btn-primary btn-full" href="/plan" style="margin-top:8px">去生成计划</a>
+            {% endif %}
+        </div>
+
+        <!-- 打卡统计 -->
+        <div class="page-card" style="margin-top:12px">
+            <div class="card-title">打卡统计</div>
+            <div class="stats-row">
+                <div class="stat-card">
+                    <span class="stat-number">{{ streak }}</span>
+                    <span class="stat-label">连续天数</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-number">{{ total }}</span>
+                    <span class="stat-label">累计次数</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-number" style="font-size:0.95rem">{{ title }}</span>
+                    <span class="stat-label">称号</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- 打卡日历 -->
+        <div class="calendar-card" style="margin-top:12px">
+            <div class="card-title">最近 35 天打卡</div>
+            <div class="calendar-grid" style="margin-top:8px">
+                {% for d in cal_days %}
+                <div class="cal-day {% if d.checked %}cal-checked{% endif %} {% if d.is_today %}cal-today{% endif %}"
+                     {% if d.checked %}title="已打卡 {{ d.date }}"{% endif %}>
+                    <span class="cal-date">{{ d.day }}{% if d.is_today %}<em>今天</em>{% endif %}</span>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,53 +1,47 @@
 {% extends "base.html" %}
+
 {% block title %}登录 - 健身计划生成器{% endblock %}
 
-{% block body %}
+{% block content %}
 <div class="auth-page">
     <div class="auth-card">
         <div class="auth-header">
-            <div class="app-icon">🏋️</div>
-            <h1 class="app-name">健身计划生成器</h1>
-            <p class="app-subtitle">登录你的账户</p>
+            <span class="auth-icon">💪</span>
+            <h1>欢迎回来</h1>
+            <p class="auth-subtitle">登录你的健身账户</p>
         </div>
 
         {% if error %}
-        <div class="alert alert-error" x-data="{ show: true }" x-show="show">
-            <span>{{ error }}</span>
-            <button type="button" class="alert-close" @click="show = false">&times;</button>
-        </div>
+        <div class="alert alert-error">{{ error }}</div>
         {% endif %}
 
-        <form class="auth-form" method="POST" action="/auth/login">
+        <form method="POST" action="/auth/login" class="auth-form" x-data="{ submitting: false }"
+              @submit="if(submitting) { $event.preventDefault(); } else { submitting = true; }">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
             <div class="form-group">
                 <label for="username">用户名</label>
-                <input
-                    type="text" id="username" name="username"
-                    placeholder="请输入用户名"
-                    required autocomplete="username"
-                    inputmode="text"
-                    class="form-input"
-                >
+                <input type="text" id="username" name="username" required
+                       minlength="2" maxlength="20" placeholder="请输入用户名"
+                       autocomplete="username">
             </div>
 
             <div class="form-group">
                 <label for="password">密码</label>
-                <input
-                    type="password" id="password" name="password"
-                    placeholder="请输入密码"
-                    required autocomplete="current-password"
-                    class="form-input"
-                >
+                <input type="password" id="password" name="password" required
+                       minlength="4" placeholder="请输入密码"
+                       autocomplete="current-password">
             </div>
 
-            <button type="submit" class="btn btn-primary btn-full">
-                登 录
+            <button type="submit" class="btn btn-primary btn-block"
+                    :disabled="submitting">
+                <span x-show="!submitting">登 录</span>
+                <span x-show="submitting" class="spinner">登录中...</span>
             </button>
         </form>
 
         <div class="auth-footer">
-            还没有账号？<a href="/auth/register" class="link-gold">立即注册</a>
+            <p>还没有账户？ <a href="/auth/register">立即注册</a></p>
         </div>
     </div>
 </div>

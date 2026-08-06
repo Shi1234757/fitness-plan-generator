@@ -1,112 +1,57 @@
 {% extends "base.html" %}
+
 {% block title %}注册 - 健身计划生成器{% endblock %}
 
-{% block body %}
+{% block content %}
 <div class="auth-page">
     <div class="auth-card">
         <div class="auth-header">
-            <div class="app-icon">🏋️</div>
-            <h1 class="app-name">健身计划生成器</h1>
-            <p class="app-subtitle">创建新账户</p>
+            <span class="auth-icon">🏋️</span>
+            <h1>创建账户</h1>
+            <p class="auth-subtitle">开始你的健身之旅</p>
         </div>
 
         {% if error %}
-        <div class="alert alert-error" x-data="{ show: true }" x-show="show">
-            <span>{{ error }}</span>
-            <button type="button" class="alert-close" @click="show = false">&times;</button>
-        </div>
+        <div class="alert alert-error">{{ error }}</div>
         {% endif %}
 
-        <form class="auth-form" method="POST" action="/auth/register" x-data="registerForm()">
+        <form method="POST" action="/auth/register" class="auth-form" x-data="{ submitting: false }"
+              @submit="if(submitting) { $event.preventDefault(); } else { submitting = true; }">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
             <div class="form-group">
                 <label for="username">用户名</label>
-                <input
-                    type="text" id="username" name="username"
-                    placeholder="3-20位，支持中文/字母/数字/下划线"
-                    required autocomplete="username"
-                    inputmode="text"
-                    class="form-input"
-                    minlength="3" maxlength="20"
-                    pattern="[\w\u4e00-\u9fff]+"
-                    x-model="username"
-                >
-                <span class="form-hint" x-text="usernameHint"></span>
+                <input type="text" id="username" name="username" required
+                       minlength="3" maxlength="20" placeholder="3-20位，支持中文/字母/数字/下划线"
+                       autocomplete="username">
+                <small class="form-hint">支持中文、字母、数字和下划线</small>
             </div>
 
             <div class="form-group">
                 <label for="password">密码</label>
-                <input
-                    type="password" id="password" name="password"
-                    placeholder="至少6位，必须包含字母和数字"
-                    required autocomplete="new-password"
-                    class="form-input"
-                    minlength="6"
-                    x-model="password"
-                >
-                <span class="form-hint" x-text="passwordHint"></span>
+                <input type="password" id="password" name="password" required
+                       minlength="6" placeholder="至少6位，需包含字母和数字"
+                       autocomplete="new-password">
+                <small class="form-hint">需包含至少一个字母和一个数字</small>
             </div>
 
             <div class="form-group">
                 <label for="confirm_password">确认密码</label>
-                <input
-                    type="password" id="confirm_password" name="confirm_password"
-                    placeholder="再次输入密码"
-                    required autocomplete="new-password"
-                    class="form-input"
-                    x-model="confirm"
-                >
-                <span class="form-hint" x-text="confirmHint"></span>
+                <input type="password" id="confirm_password" name="confirm_password" required
+                       minlength="6" placeholder="再次输入密码"
+                       autocomplete="new-password">
             </div>
 
-            <button type="submit" class="btn btn-primary btn-full" :disabled="!formValid">
-                注 册
+            <button type="submit" class="btn btn-primary btn-block"
+                    :disabled="submitting">
+                <span x-show="!submitting">注 册</span>
+                <span x-show="submitting" class="spinner">注册中...</span>
             </button>
         </form>
 
         <div class="auth-footer">
-            已有账号？<a href="/auth/login" class="link-gold">返回登录</a>
+            <p>已有账户？ <a href="/auth/login">返回登录</a></p>
         </div>
     </div>
 </div>
-{% endblock %}
-
-{% block scripts %}
-<script>
-function registerForm() {
-    return {
-        username: '',
-        password: '',
-        confirm: '',
-        get usernameHint() {
-            if (!this.username) return '';
-            if (this.username.length < 3) return '用户名至少3位';
-            if (this.username.length > 20) return '用户名最多20位';
-            if (/^[\w\u4e00-\u9fff]+$/.test(this.username)) return '✓ 格式正确';
-            return '只能包含中文、字母、数字和下划线';
-        },
-        get passwordHint() {
-            if (!this.password) return '';
-            if (this.password.length < 6) return '密码至少6位';
-            const hasLetter = /[a-zA-Z]/.test(this.password);
-            const hasDigit = /\d/.test(this.password);
-            if (!hasLetter) return '需要包含至少一个字母';
-            if (!hasDigit) return '需要包含至少一个数字';
-            return '✓ 强度合格';
-        },
-        get confirmHint() {
-            if (!this.confirm) return '';
-            return this.password === this.confirm ? '✓ 两次密码一致' : '两次密码不一致';
-        },
-        get formValid() {
-            return this.username.length >= 3
-                && this.password.length >= 6
-                && /[a-zA-Z]/.test(this.password)
-                && /\d/.test(this.password)
-                && this.password === this.confirm;
-        }
-    }
-}
-</script>
 {% endblock %}

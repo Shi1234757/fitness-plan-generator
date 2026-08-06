@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+
+{% block title %}动作库 - 健身计划生成器{% endblock %}
+
+{% block content %}
+<div class="exercise-page">
+    <div class="page-header">
+        <h1>🏋️ 动作库</h1>
+        <p class="page-subtitle">浏览内置动作或添加自定义训练动作</p>
+    </div>
+
+    <!-- 搜索与筛选 -->
+    <div class="search-bar" x-data="{ keyword: '', category: '全部' }">
+        <input type="text" placeholder="搜索动作名称、目标肌群..."
+               x-model="keyword"
+               @input="
+                   const kw = $el.value.toLowerCase();
+                   document.querySelectorAll('.exercise-card').forEach(card => {
+                       const text = (card.dataset.name + ' ' + (card.dataset.muscle || '')).toLowerCase();
+                       card.style.display = text.includes(kw) ? '' : 'none';
+                   });
+               ">
+        <div class="category-filter">
+            <button class="cat-btn active" data-cat="全部"
+                    @click="
+                        category = '全部';
+                        document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
+                        $el.classList.add('active');
+                        document.querySelectorAll('.exercise-card').forEach(c => c.style.display = '');
+                    ">全部</button>
+            {% for cat in categories %}
+            <button class="cat-btn" data-cat="{{ cat }}"
+                    @click="
+                        category = '{{ cat }}';
+                        document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
+                        $el.classList.add('active');
+                        document.querySelectorAll('.exercise-card').forEach(c => {
+                            c.style.display = (c.dataset.category === '{{ cat }}' || c.dataset.category === '') ? '' : 'none';
+                        });
+                    ">{{ cat }}</button>
+            {% endfor %}
+        </div>
+    </div>
+
+    <!-- 动作列表 -->
+    <div class="exercise-list">
+        {% for ex in exercises %}
+        <div class="exercise-card {{ 'builtin' if ex.is_builtin else 'custom' }}"
+             data-name="{{ ex.name }}" data-muscle="{{ ex.target_muscle }}" data-category="{{ ex.category or '' }}">
+            <div class="ex-header">
+                <span class="ex-badge badge-{{ ex.category or '力量' }}">{{ ex.category or '力量' }}</span>
+                {% if not ex.is_builtin %}
+                <span class="ex-badge badge-custom">自定义</span>
+                {% endif %}
+                {% if ex.video_url %}
+                <a href="{{ ex.video_url }}" target="_blank" class="ex-video-link" title="查看教学视频">▶️</a>
+                {% endif %}
+            </div>
+            <h3 class="ex-name">{{ ex.name }}</h3>
+            <p class="ex-muscle">目标肌群：{{ ex.target_muscle }}</p>
+            <p class="ex-desc">{{ ex.description }}</p>
+
+            {% if ex.steps %}
+            <details class="ex-details">
+                <summary>动作要领</summary>
+                <div class="ex-steps">{{ ex.steps|replace('\n', '<br>') }}</div>
+            </details>
+            {% endif %}
+
+            {% if ex.safety_tips %}
+            <div class="ex-safety">⚠️ {{ ex.safety_tips }}</div>
+            {% endif %}
+
+            {% if not ex.is_builtin %}
+            <form method="POST" action="/api/exercise/delete" class="ex-delete-form"
+                  x-data="{ deleting: false }"
+                  @submit="
+                    if(confirm('确定删除此自定义动作？')){
+                        deleting=true;
+                        fetch('/api/exercise/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new FormData($el)})
+                        .then(r=>r.json()).then(d=>{if(d.ok) location.reload();});
+                    }
+                    $event.preventDefault();
+                  ">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="exercise_id" value="{{ ex.id }}">
+                <button type="submit" class="btn btn-sm btn-danger">删除</button>
+            </form>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+
+    <!-- 添加自定义动作 -->
+    <div class="add-exercise-section">
+        <h2>➕ 添加自定义动作</h2>
+        <form method="POST" action="/api/exercise/add" id="addExForm"
+              x-data="{ adding: false }"
+              @submit="
+                if(adding){$event.preventDefault();return;}
+                adding=true;
+                fetch('/api/exercise/add',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new FormData($el)})
+                .then(r=>r.json()).then(d=>{
+                    adding=false;
+                    if(d.ok){location.reload();}
+                    else alert(d.msg||'添加失败');
+                })
+                .catch(()=>{adding=false;alert('错误');});
+                $event.preventDefault();
+              ">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div class="form-row">
+                <div class="form-group">
+                    <label>动作名称 *</label>
+                    <input type="text" name="name" required placeholder="例如：高位下拉">
+                </div>
+                <div class="form-group">
+                    <label>目标肌群 *</label>
+                    <input type="text" name="target_muscle" required placeholder="例如：背阔肌、肱二头肌">
+                </div>
+            </div>
+            <div class="form-group">
+                <label>简要描述 *</label>
+                <input type="text" name="description" required placeholder="一句话描述这个动作的作用">
+            </div>
+            <div class="form-group">
+                <label>动作要领</label>
+                <textarea name="steps" rows="3" placeholder="分步骤描述动作执行方式，每行一步"></textarea>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>安全提示</label>
+                    <input type="text" name="safety_tips" placeholder="注意事项">
+                </div>
+                <div class="form-group">
+                    <label>分类</label>
+                    <select name="category">
+                        {% for cat in categories %}
+                        <option value="{{ cat }}">{{ cat }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+            <div class="form-group">
+                <label>教学视频链接（可选）</label>
+                <input type="url" name="video_url" placeholder="支持 B站/抖音/快手链接">
+            </div>
+            <button type="submit" class="btn btn-primary" :disabled="adding">
+                <span x-show="!adding">添加动作</span>
+                <span x-show="adding">添加中...</span>
+            </button>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block bottom_nav %}
+<nav class="bottom-nav">
+    <a href="/home" class="nav-item">
+        <span class="nav-icon">🏠</span>
+        <span class="nav-label">首页</span>
+    </a>
+    <a href="/plan" class="nav-item">
+        <span class="nav-icon">📋</span>
+        <span class="nav-label">训练</span>
+    </a>
+    <a href="/diet" class="nav-item">
+        <span class="nav-icon">🍎</span>
+        <span class="nav-label">饮食</span>
+    </a>
+    <a href="/exercise" class="nav-item active">
+        <span class="nav-icon">🏋️</span>
+        <span class="nav-label">动作库</span>
+    </a>
+</nav>
+{% endblock %}

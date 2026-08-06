@@ -2,21 +2,53 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="theme-color" content="#1A1A1A">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <link rel="manifest" href="/static/manifest.json">
-    <!-- 阶段三：Alpine.js 改为本地托管 -->
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
-    <link rel="stylesheet" href="/static/css/app.css">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}健身计划生成器{% endblock %}</title>
+    <link rel="stylesheet" href="/static/css/app.css">
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
     {% block head %}{% endblock %}
 </head>
 <body>
-    {% block body %}{% endblock %}
+    <div class="app-container">
+        <!-- 顶部导航栏 -->
+        <header class="top-nav">
+            <div class="nav-brand">
+                <span class="brand-icon">💪</span>
+                <span class="brand-text">健身计划生成器</span>
+            </div>
+            <div class="nav-user">
+                {% if user %}
+                    <span class="user-greeting">Hi, {{ user.username }}</span>
+                    <form method="POST" action="/auth/logout" class="inline-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <button type="submit" class="btn btn-sm btn-outline">退出</button>
+                    </form>
+                {% endif %}
+            </div>
+        </header>
 
-    <script src="/static/js/app.js"></script>
+        <!-- 主内容区 -->
+        <main class="main-content">
+            {% block content %}{% endblock %}
+        </main>
+
+        <!-- 底部导航（移动端） -->
+        {% block bottom_nav %}{% endblock %}
+    </div>
+
+    <!-- 全局消息提示 -->
+    <div x-data="{ toast: null }"
+         x-show="toast"
+         x-transition:enter="transition ease-out duration-300"
+         x-transition:enter-start="opacity-0 translate-y-2"
+         x-transition:enter-end="opacity-100 translate-y-0"
+         x-transition:leave="transition ease-in duration-200"
+         x-transition:leave-start="opacity-100 translate-y-0"
+         x-transition:leave-end="opacity-0 translate-y-2"
+         class="toast-container"
+         x-text="toast">
+    </div>
+
     {% block scripts %}{% endblock %}
 </body>
 </html>

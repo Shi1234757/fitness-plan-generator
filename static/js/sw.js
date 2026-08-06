@@ -3,12 +3,15 @@
    策略：静态资源 cache-first，API 请求 network-first
    ============================================================ */
 
-const CACHE_NAME = 'fitness-v1';
+const CACHE_NAME = 'fitness-v2';
 
 // 需要预缓存的静态资源
 const PRECACHE_URLS = [
     '/',
+    '/home',
     '/static/css/app.css',
+    '/static/icon-192.png',
+    '/static/icon-512.png',
     '/auth/login',
     '/auth/register',
 ];

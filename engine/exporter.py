@@ -6,7 +6,6 @@
 import os
 import sys
 from datetime import datetime
-from tkinter import filedialog
 
 
 # 查找系统中可用的中文字体
@@ -99,6 +98,38 @@ class Exporter:
         except Exception as e:
             return False, f"导出失败: {e}"
 
+    def export_plan_pdf_bytes(self, plan_data: dict, body_info: dict) -> bytes:
+        """服务端导出训练计划 PDF，返回字节流（不弹桌面对话框）"""
+        try:
+            pdf = self._create_pdf()
+            self._write_plan_header(pdf, body_info)
+            self._write_plan_overview(pdf, plan_data)
+            self._write_plan_days(pdf, plan_data)
+            out = pdf.output(dest="S")
+            if isinstance(out, str):
+                return out.encode("latin-1")
+            return bytes(out)
+        except Exception as e:
+            import sys
+            print("[Exporter] PDF 生成失败:", e, file=sys.stderr)
+            return None
+
+    def export_diet_pdf_bytes(self, diet_data: dict, body_info: dict) -> bytes:
+        """服务端导出饮食方案 PDF，返回字节流（不弹桌面对话框）"""
+        try:
+            pdf = self._create_pdf()
+            self._write_diet_header(pdf, body_info)
+            self._write_diet_overview(pdf, diet_data)
+            self._write_diet_days(pdf, diet_data)
+            out = pdf.output(dest="S")
+            if isinstance(out, str):
+                return out.encode("latin-1")
+            return bytes(out)
+        except Exception as e:
+            import sys
+            print("[Exporter] 饮食 PDF 生成失败:", e, file=sys.stderr)
+            return None
+
     # ============================================================
     # PDF 底层
     # ============================================================
@@ -122,7 +153,8 @@ class Exporter:
         return pdf
 
     def _ask_save_path(self, label: str, parent_window=None):
-        """弹出保存对话框，返回用户选择的路径"""
+        """弹出保存对话框，返回用户选择的路径（仅桌面版调用，服务端用 *_bytes 方法）"""
+        from tkinter import filedialog
         now = datetime.now().strftime("%Y%m%d_%H%M%S")
         default_name = f"{label}_{now}.pdf"
 

@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+
+{% block title %}训练计划 - 健身计划生成器{% endblock %}
+
+{% block content %}
+<div class="plan-page">
+    <div class="page-header">
+        <h1>📋 训练计划</h1>
+        <p class="page-subtitle">你的个性化 28 天训练安排</p>
+    </div>
+
+    {% if message %}
+    <div class="alert alert-info">{{ message }}</div>
+    {% endif %}
+    {% if error %}
+    <div class="alert alert-error">{{ error }}</div>
+    {% endif %}
+
+    {% if not body_info %}
+    <div class="alert alert-warning">
+        请先填写 <a href="/body">身体信息</a> 以生成训练计划
+    </div>
+    {% elif not plan %}
+    <!-- 无计划时显示生成按钮 -->
+    <div class="empty-state">
+        <span class="empty-icon">📋</span>
+        <h3>还没有训练计划</h3>
+        <p>根据你的身体信息生成一份专属训练计划</p>
+        <form method="POST" action="/api/plan/generate" id="generateForm"
+              x-data="{ generating: false }"
+              @submit="
+                if(generating) { $event.preventDefault(); return; }
+                generating = true;
+                fetch('/api/plan/generate', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                    body: new FormData($el),
+                }).then(r => r.json()).then(data => {
+                    generating = false;
+                    if(data.success) location.reload();
+                    else alert(data.error || '生成失败');
+                }).catch(() => { generating = false; alert('网络错误'); });
+                $event.preventDefault();
+              ">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn btn-primary btn-lg"
+                    :disabled="generating">
+                <span x-show="!generating">🚀 生成训练计划</span>
+                <span x-show="generating">生成中...</span>
+            </button>
+        </form>
+    </div>
+    {% else %}
+    <!-- 有计划时展示 -->
+    <div x-data="{ activeDay: null, showFeedback: false }">
+
+        <!-- 操作栏 -->
+        <div class="plan-actions">
+            <form method="POST" action="/api/plan/regenerate" id="regenForm"
+                  x-data="{ regenerating: false }"
+                  @submit="
+                    if(regenerating){$event.preventDefault();return;}
+                    regenerating=true;
+                    const fb = document.getElementById('feedbackText')?.value||'';
+                    fetch('/api/plan/regenerate',{
+                        method:'POST',
+                        headers:{'Content-Type':'application/x-www-form-urlencoded'},
+                        body: new FormData($el)+'&feedback='+encodeURIComponent(fb),
+                    }).then(r=>r.json()).then(d=>{
+                        regenerating=false;
+                        if(d.success)location.reload();
+                        else alert(d.error||'失败');
+                    }).catch(()=>{regenerating=false;alert('错误');});
+                    $event.preventDefault();
+                  ">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="use_llm" value="{{ 'true' if llm_enabled else 'false' }}">
+                <button type="submit" class="btn btn-outline btn-sm"
+                        :disabled="regenerating">
+                    🔄 重新生成
+                </button>
+            </form>
+
+            {% if not confirmed %}
+            <form method="POST" action="/api/plan/confirm" id="confirmForm"
+                  @submit="
+                    fetch('/api/plan/confirm',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new FormData($el)})
+                    .then(r=>r.json()).then(d=>{if(d.success)location.reload();})
+                    .catch(()=>{}); $event.preventDefault();
+                  ">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-success btn-sm">✅ 确认计划</button>
+            </form>
+            {% else %}
+            <a href="/api/plan/export" class="btn btn-outline btn-sm">📥 导出 PDF</a>
+            {% endif %}
+            <div class="feedback-wrap">
+                <input type="text" id="feedbackText" class="feedback-input"
+                       placeholder="想让 AI 怎么调整？（可选，留空则按原计划重排）">
+            </div>
+        </div>
+
+        <!-- 概览卡片 -->
+        {% if plan_overview %}
+        <div class="overview-card">
+            <h3>📊 计划概览</h3>
+            <div class="overview-grid">
+                <div class="overview-item">
+                    <span class="overview-label">目标</span>
+                    <span class="overview-value">{{ plan_overview.goal or '减脂' }}</span>
+                </div>
+                <div class="overview-item">
+                    <span class="overview-label">强度</span>
+                    <span class="overview-value">{{ plan_overview.intensity or '标准' }}</span>
+                </div>
+                <div class="overview-item">
+                    <span class="overview-label">状态</span>
+                    <span class="overview-value {{ 'status-confirmed' if confirmed else 'status-pending' }}">
+                        {{ '已确认 ✅' if confirmed else '待审核 ⏳' }}
+                    </span>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
+        <!-- 日历视图 -->
+        {% if calendar_days %}
+        <div class="calendar-section">
+            <h3>📅 28天训练日历</h3>
+            <div class="calendar-grid">
+                {% for day in calendar_days %}
+                <div class="calendar-day {{ day.color }} {{ 'today' if day.is_today }} {{ 'checked' if day.is_checked }}"
+                     @click="activeDay = '{{ day.date }}'"
+                     :class="{'day-active': activeDay === '{{ day.date }}'}">
+                    <span class="cal-weekday">{{ day.weekday }}</span>
+                    <span class="cal-daynum">{{ day.day }}</span>
+                    <span class="cal-type">{{ day.type }}</span>
+                    {% if day.is_checked %}<span class="cal-check">✓</span>{% endif %}
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+
+        <!-- 每日详情 -->
+        {% if weekly_schedule %}
+        <div class="schedule-section">
+            <h3>🏋️ 训练详情</h3>
+            {% for day in weekly_schedule[:7] %}
+            <div class="day-card {{ 'rest-day' if day.type == '休息' }}">
+                <div class="day-header">
+                    <span class="day-name">{{ day.weekday or day.day_label or loop.index }}</span>
+                    <span class="day-type-badge {{ day.type }}">{{ day.type }}</span>
+                </div>
+                {% if day.note %}
+                <p class="day-note">{{ day.note }}</p>
+                {% endif %}
+                {% if day.exercises %}
+                <div class="exercise-list">
+                    {% for ex in day.exercises %}
+                    <div class="exercise-item">
+                        <span class="ex-name">{{ ex.name }}</span>
+                        <span class="ex-detail">
+                            {{ ex.sets }}组 × {{ ex.reps }}次
+                            {% if ex.rest_seconds %} · 休{{ ex.rest_seconds }}s{% endif %}
+                        </span>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block bottom_nav %}
+<nav class="bottom-nav">
+    <a href="/home" class="nav-item">
+        <span class="nav-icon">🏠</span>
+        <span class="nav-label">首页</span>
+    </a>
+    <a href="/plan" class="nav-item active">
+        <span class="nav-icon">📋</span>
+        <span class="nav-label">训练</span>
+    </a>
+    <a href="/diet" class="nav-item">
+        <span class="nav-icon">🍎</span>
+        <span class="nav-label">饮食</span>
+    </a>
+    <a href="/exercise" class="nav-item">
+        <span class="nav-icon">🏋️</span>
+        <span class="nav-label">动作库</span>
+    </a>
+</nav>
+{% endblock %}
