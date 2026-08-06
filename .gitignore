@@ -13,6 +13,9 @@ dist/
 # User data (contains personal DB)
 user_data/
 
+# Server secrets
+.env
+
 # IDE
 .vscode/
 .idea/
