@@ -385,6 +385,21 @@ body {
     display: flex; justify-content: space-between; align-items: center;
     padding: 8px 12px; background: var(--bg-secondary); border-radius: var(--radius-sm); font-size: 13px;
 }
+.exercise-item--link {
+    cursor: pointer; text-decoration: none; color: inherit;
+    transition: background 0.15s, transform 0.15s;
+}
+.exercise-item--link:hover {
+    background: #e8d5a3;
+    transform: translateY(-1px);
+}
+.exercise-item--link:hover .ex-name { color: var(--primary-active); }
+.exercise-item--link:active { transform: translateY(0); }
+.ex-video-icon {
+    font-size: 14px; opacity: 0.5; flex-shrink: 0; margin-left: 8px;
+    transition: opacity 0.15s;
+}
+.exercise-item--link:hover .ex-video-icon { opacity: 1; }
 .ex-name { font-weight: 600; }
 .ex-detail { color: var(--text-muted); font-size: 12px; }
 

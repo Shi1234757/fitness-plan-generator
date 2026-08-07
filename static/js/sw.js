@@ -1,5 +1,5 @@
 // Service Worker — 健身计划生成器 PWA
-const CACHE_NAME = 'fitness-v1';
+const CACHE_NAME = 'fitness-v2';
 
 // 预缓存静态资源
 const PRECACHE_ASSETS = [

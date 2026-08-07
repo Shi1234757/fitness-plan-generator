@@ -182,6 +182,16 @@
                 {% if day.exercises %}
                 <div class="exercise-list">
                     {% for ex in day.exercises %}
+                    {% if ex.video_url %}
+                    <a href="{{ ex.video_url }}" target="_blank" rel="noopener" class="exercise-item exercise-item--link">
+                        <span class="ex-name">{{ ex.name }}</span>
+                        <span class="ex-detail">
+                            {{ ex.sets }}组 × {{ ex.reps }}次
+                            {% if ex.rest_seconds %} · 休{{ ex.rest_seconds }}s{% endif %}
+                        </span>
+                        <span class="ex-video-icon">▶️</span>
+                    </a>
+                    {% else %}
                     <div class="exercise-item">
                         <span class="ex-name">{{ ex.name }}</span>
                         <span class="ex-detail">
@@ -189,6 +199,7 @@
                             {% if ex.rest_seconds %} · 休{{ ex.rest_seconds }}s{% endif %}
                         </span>
                     </div>
+                    {% endif %}
                     {% endfor %}
                 </div>
                 {% endif %}
