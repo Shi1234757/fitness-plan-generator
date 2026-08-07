@@ -32,7 +32,20 @@ def set_csrf_cookie(response: Response) -> str:
 
 
 def verify_csrf(request: Request, form_token: str = "") -> None:
-    """校验 CSRF token。Cookie 与表单字段必须一致。"""
+    """校验 CSRF token。Cookie 与表单字段必须一致。
+    如果请求携带有效 Bearer Token（SPA 模式），跳过 CSRF 检查。
+    """
+    # SPA 模式：Bearer Token 在 Authorization Header 中，浏览器不会自动附带，天然防 CSRF
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        from server.dependencies import decode_token
+        try:
+            payload = decode_token(auth_header[7:])
+            if payload:
+                return  # 有效 Bearer Token，跳过 CSRF
+        except Exception:
+            pass  # Token 无效，继续走 CSRF 流程
+
     cookie_token = request.cookies.get(CSRF_COOKIE)
     if not cookie_token or not form_token:
         raise HTTPException(status_code=403, detail="缺少 CSRF Token")

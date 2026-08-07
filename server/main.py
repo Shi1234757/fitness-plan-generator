@@ -11,6 +11,7 @@ if ROOT not in sys.path:
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.middleware.cors import CORSMiddleware
 
 from server.config import HOST, PORT
 from server.csrf import generate_csrf_token
@@ -22,6 +23,15 @@ app = FastAPI(
     title="健身计划生成器",
     version="2.0.0",
     description="多用户健身计划 Web 应用",
+)
+
+# CORS — 允许 React 前端跨域访问
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 # 静态文件（使用绝对路径，避免依赖启动时的当前工作目录）
@@ -161,4 +171,4 @@ async def home_page(request: Request):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("server.main:app", host=HOST, port=PORT, reload=True)
+    uvicorn.run("server.main:app", host=HOST, port=PORT, reload=False)

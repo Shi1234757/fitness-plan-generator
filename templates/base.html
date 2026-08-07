@@ -2,8 +2,20 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>{% block title %}健身计划生成器{% endblock %}</title>
+
+    <!-- PWA manifest -->
+    <link rel="manifest" href="/static/manifest.json">
+    <meta name="theme-color" content="#D4A843">
+    <meta name="mobile-web-app-capable" content="yes">
+
+    <!-- iOS PWA 支持 -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="健身计划">
+    <link rel="apple-touch-icon" href="/static/icon-192.png">
+
     <link rel="stylesheet" href="/static/css/app.css">
     <script defer>
       document.addEventListener('alpine:init', () => {
@@ -70,6 +82,21 @@
          :class="$store.toast.type"
          x-text="$store.toast.text">
     </div>
+
+    <!-- Service Worker 注册 -->
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/static/js/sw.js', { scope: '/' })
+            .then((reg) => {
+              console.log('[PWA] Service Worker 已注册:', reg.scope);
+            })
+            .catch((err) => {
+              console.log('[PWA] Service Worker 注册失败:', err);
+            });
+        });
+      }
+    </script>
 
     {% block scripts %}{% endblock %}
 </body>

@@ -39,7 +39,7 @@ body {
    布局
    ============================================================ */
 .app-container { min-height: 100vh; display: flex; flex-direction: column; }
-.main-content { flex: 1; padding: 16px; padding-bottom: calc(var(--bottom-nav-height) + 40px); max-width: 800px; margin: 0 auto; width: 100%; }
+.main-content { flex: 1; padding: 16px; padding-bottom: calc(var(--bottom-nav-height) + 40px + env(safe-area-inset-bottom, 0px)); max-width: 800px; margin: 0 auto; width: 100%; }
 
 /* ============================================================
    顶部导航
@@ -47,7 +47,7 @@ body {
 .top-nav {
     background: var(--bg-card);
     border-bottom: 1px solid var(--border);
-    padding: 12px 20px;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 20px 12px 20px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -76,6 +76,7 @@ body {
     display: flex;
     justify-content: space-around;
     padding: 6px 0;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
     z-index: 100;
     box-shadow: 0 -2px 8px rgba(0,0,0,0.06);
 }
@@ -747,4 +748,41 @@ body {
 .checkin-streak strong {
     color: #FF7043;
     font-size: 18px;
+}
+
+/* ============================================================
+   移动端响应式优化
+   ============================================================ */
+
+/* 小屏手机（< 400px） */
+@media (max-width: 399px) {
+    .main-content { padding: 10px; padding-bottom: calc(var(--bottom-nav-height) + 30px + env(safe-area-inset-bottom, 0px)); }
+    .top-nav { padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px 12px; }
+    .top-nav .brand-text { font-size: 15px; }
+    .calendar-grid { gap: 2px; }
+    .calendar-cell { padding: 4px 2px; font-size: 11px; }
+    .form-card { padding: 16px; }
+    .btn { min-height: 42px; font-size: 14px; }
+    input, select, textarea { font-size: 16px !important; }
+}
+
+/* 所有移动端通用：触摸友好 */
+@media (max-width: 768px) {
+    .btn { min-height: 44px; }
+    .btn-sm { min-height: 36px; }
+    input, select { min-height: 44px; }
+    a, button, .clickable { cursor: default; }
+    .calendar-cell {
+        min-width: 0;
+        min-height: 44px;
+        font-size: 12px;
+    }
+    .bottom-nav a {
+        min-height: 48px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 6px 10px;
+    }
 }

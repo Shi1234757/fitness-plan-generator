@@ -72,22 +72,6 @@
     <!-- 有计划时展示 -->
     <div x-data="planCheckin">
 
-        <!-- 今日打卡高亮横幅 -->
-        <div class="today-banner"
-             :class="isTodayChecked ? 'success' : 'warning'"
-             x-show="hasToday">
-            <span class="today-banner-icon" x-text="isTodayChecked ? '✅' : '⏰'"></span>
-            <div class="today-banner-text">
-                <strong x-text="isTodayChecked ? '今日训练已完成，太棒了！' : '今天还没打卡哦，别忘记完成今日训练！'"></strong>
-                <small x-text="isTodayChecked ? '继续保持，向着目标前进 💪' : '点击下方日历中高亮的「今天」格子即可打卡 🔥'"></small>
-            </div>
-            <button type="button" class="btn-warning"
-                    x-show="!isTodayChecked"
-                    :disabled="busy"
-                    @click="quickCheckinToday()"
-                    x-text="busy ? '打卡中...' : '⚡ 立即打卡'"></button>
-        </div>
-
         <!-- 操作栏 -->
         <div class="plan-actions">
             <form method="POST" action="/api/plan/regenerate" id="regenForm"
@@ -170,36 +154,18 @@
             <div class="calendar-grid">
                 {% for day in calendar_days %}
                 <div class="calendar-day {{ day.color }} {{ 'today' if day.is_today }} {{ 'checked' if day.is_checked }}"
-                     @click="activeDay = '{{ day.date }}'"
-                     :class="{'day-active': activeDay === '{{ day.date }}'}">
+                     @click="toggle('{{ day.date }}')"
+                     :class="{'checked': isDayChecked('{{ day.date }}'), 'busy-cell': busy === '{{ day.date }}'}">
                     <span class="cal-weekday">{{ day.weekday }}</span>
                     <span class="cal-daynum">{{ day.day }}</span>
                     <span class="cal-type">{{ day.type }}</span>
-                    {% if day.is_checked %}<span class="cal-check">✓</span>{% elif day.is_today %}<span class="cal-check">⏰</span>{% endif %}
+                    <span x-show="isDayChecked('{{ day.date }}')" class="cal-check">✓</span>
+                    <span x-show="!isDayChecked('{{ day.date }}') && isDayToday('{{ day.date }}')" class="cal-check">⏰</span>
                 </div>
                 {% endfor %}
             </div>
         </div>
         {% endif %}
-
-        <!-- 选中日打卡面板 -->
-        <div class="day-detail-panel" x-show="activeDay" x-cloak>
-            <template x-for="day in days" :key="day.date">
-                <div x-show="day.date === activeDay" class="day-detail-card">
-                    <div class="day-detail-head">
-                        <span class="day-detail-date" x-text="day.date"></span>
-                        <span class="day-type-badge" :class="day.type" x-text="day.type"></span>
-                    </div>
-                    <button type="button" class="btn btn-success btn-sm"
-                            :disabled="busy"
-                            @click="toggle(day.date)">
-                        <span x-show="!day.is_checked">✅ 完成今日训练</span>
-                        <span x-show="day.is_checked">✓ 已打卡（点击取消）</span>
-                    </button>
-                </div>
-            </template>
-        </div>
-
         <!-- 每日详情 -->
         {% if weekly_schedule %}
         <div class="schedule-section">
@@ -240,22 +206,17 @@
 <script>
 document.addEventListener('alpine:init', () => {
   Alpine.data('planCheckin', () => ({
-    activeDay: null,
     showFeedback: false,
     days: {{ calendar_days | tojson | safe }} || [],
     busy: false,
 
-    get isTodayChecked() {
-      const today = this.days.find(d => d.is_today);
-      return today ? today.is_checked : false;
+    isDayChecked(date) {
+      const d = this.days.find(x => x.date === date);
+      return d ? d.is_checked : false;
     },
-    get hasToday() {
-      return this.days.some(d => d.is_today);
-    },
-
-    quickCheckinToday() {
-      const today = this.days.find(d => d.is_today);
-      if (today) this.toggle(today.date);
+    isDayToday(date) {
+      const d = this.days.find(x => x.date === date);
+      return d ? d.is_today : false;
     },
 
     toggle(date) {

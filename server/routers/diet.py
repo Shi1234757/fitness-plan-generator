@@ -293,7 +293,7 @@ async def diet_page(request: Request):
         "ai_highlight": diet.get("ai_highlight", "") if diet else "",
         "diet_streak": diet_streak,
         "diet_checked_today": diet_checked_today,
-        "calendar_days": diet_calendar_days,
+        "diet_calendar_days": diet_calendar_days,
     })
     response = HTMLResponse(content=html)
     response.headers["Cache-Control"] = "no-store"

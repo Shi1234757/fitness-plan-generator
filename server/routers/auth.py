@@ -13,7 +13,7 @@ from server.config import (
 from server.db_adapter import get_db_adapter, create_user, authenticate_user
 from server.dependencies import create_access_token, get_current_user, COOKIE_NAME
 from server.csrf import verify_csrf
-from server.models import TokenResponse, UserInfo, MessageResponse
+from server.models import TokenResponse, UserInfo, MessageResponse, LoginRequest, RegisterRequest
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -126,6 +126,43 @@ async def login(
         max_age=86400,
     )
     return response
+
+
+# ── JSON 注册（SPA 用）────────────────────────────────────
+
+@router.post("/json/register", response_model=TokenResponse)
+async def json_register(body: RegisterRequest):
+    """JSON 注册接口 — 返回 JWT Token（不写 Cookie，由前端自行存储）"""
+    error = validate_username(body.username)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+
+    error = validate_password(body.password)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+
+    db = get_db_adapter()
+    try:
+        user_id = create_user(db, body.username.strip(), body.password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    token = create_access_token(user_id, body.username.strip())
+    return TokenResponse(access_token=token, username=body.username.strip())
+
+
+# ── JSON 登录（SPA 用）────────────────────────────────────
+
+@router.post("/json/login", response_model=TokenResponse)
+async def json_login(body: LoginRequest):
+    """JSON 登录接口 — 返回 JWT Token（不写 Cookie，由前端自行存储）"""
+    db = get_db_adapter()
+    user = authenticate_user(db, body.username.strip(), body.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
+
+    token = create_access_token(user["id"], user["username"])
+    return TokenResponse(access_token=token, username=user["username"])
 
 
 # ── 登出 ────────────────────────────────────────────────

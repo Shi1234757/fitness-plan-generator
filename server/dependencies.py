@@ -35,10 +35,20 @@ def decode_token(token: str) -> Optional[dict]:
 
 async def get_current_user(request: Request):
     """
-    从请求 Cookie 中提取 JWT，返回当前用户。
+    从 Cookie 或 Authorization Bearer 头中提取 JWT，返回当前用户。
+    SPA 模式传 Bearer Token，SSR 模式传 Cookie。
     未登录返回 None（路由自行处理重定向）。
     """
-    token = request.cookies.get(COOKIE_NAME)
+    token = None
+
+    # 优先检查 Authorization: Bearer 头（SPA / 移动端模式）
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:]
+
+    # 回退到 Cookie（SSR 模式）
+    if not token:
+        token = request.cookies.get(COOKIE_NAME)
     if not token:
         return None
 

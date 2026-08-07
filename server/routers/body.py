@@ -2,7 +2,7 @@
 身体信息路由：录入 / 查看 / 更新
 """
 from fastapi import APIRouter, Request, Form
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
 from server.dependencies import get_current_user
 from server.csrf import verify_csrf, generate_csrf_token
@@ -226,3 +226,155 @@ def _redirect_error(message: str) -> RedirectResponse:
         url=f"/body?{urlencode({'error': message})}",
         status_code=303
     )
+
+
+# ── 计算 BMR / TDEE / BMI ─────────────────────────────────
+
+def _calc_stats(height_cm: float, weight_kg: float, age: int, gender: str,
+                activity_level: str) -> dict:
+    """根据身体信息计算 BMR、TDEE、BMI"""
+    height_m = height_cm / 100
+    bmi = round(weight_kg / (height_m * height_m), 1)
+
+    # Mifflin-St Jeor 公式
+    if gender == "女":
+        bmr = round(9.6 * weight_kg + 1.8 * height_cm - 4.7 * age - 161, 1)
+    else:
+        bmr = round(10 * weight_kg + 6.25 * height_cm - 5 * age + 5, 1)
+
+    # 活动系数
+    activity_factors = {
+        "久坐不动": 1.2,
+        "轻度活动": 1.375,
+        "中度活动": 1.55,
+        "高度活跃": 1.725,
+        "极度活跃": 1.9,
+    }
+    factor = activity_factors.get(activity_level, 1.2)
+    tdee = round(bmr * factor)
+
+    return {"bmi": bmi, "bmr": bmr, "tdee": tdee}
+
+
+# ── JSON 保存身体信息（SPA 用）──────────────────────────────
+
+@router.post("/api/save")
+async def json_body_save(request: Request):
+    """JSON 接口保存身体信息，返回体测结果"""
+    user = await get_current_user(request)
+    if not user:
+        return JSONResponse({"error": "未登录"}, status_code=401)
+
+    import json
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+
+    height = str(body.get("height", ""))
+    weight = str(body.get("weight", ""))
+    age = str(body.get("age", ""))
+    gender = body.get("gender", "男")
+    occupation = body.get("occupation", "")
+    activity_level = body.get("activityLevel") or body.get("activity_level", "久坐不动")
+    goal = body.get("goal", "减脂")
+    intensity_level = body.get("intensityLevel") or body.get("intensity_level", "标准")
+    dietary_prefs = body.get("dietaryPrefs") or body.get("dietary_prefs", "")
+
+    errors = validate_body_info(height, weight, age, gender, goal, intensity_level)
+    if errors:
+        return JSONResponse({"error": errors[0]}, status_code=400)
+
+    from server.db_adapter import get_db_adapter, save_body_info
+    db = get_db_adapter()
+
+    try:
+        h = float(height)
+        w = float(weight)
+        a = int(age)
+    except (ValueError, TypeError):
+        return JSONResponse({"error": "输入数据格式错误"}, status_code=400)
+
+    save_body_info(
+        db,
+        user_id=user["id"],
+        height=h, weight=w, age=a, gender=gender,
+        occupation=occupation.strip(),
+        activity_level=activity_level,
+        goal=goal,
+        deficit_level=intensity_level,
+        intensity_level=intensity_level,
+        dietary_prefs=dietary_prefs.strip(),
+    )
+
+    # 自动生成基础训练计划
+    from server.db_adapter import get_all_exercises, save_plan, get_body_info as _get_body_info
+    from engine.plan_generator import PlanGenerator
+
+    fresh = _get_body_info(db, user["id"])
+    if fresh:
+        body_dict = {
+            "height": fresh["height"],
+            "weight": fresh["weight"],
+            "age": fresh["age"],
+            "gender": fresh["gender"],
+            "occupation": fresh.get("occupation", ""),
+            "activity_level": fresh["activity_level"],
+            "deficit_level": fresh.get("deficit_level") or "标准",
+            "goal": fresh["goal"],
+            "intensity_level": fresh.get("intensity_level") or "标准",
+        }
+        try:
+            gen = PlanGenerator()
+            gen.set_exercise_library(get_all_exercises(db, user["id"]))
+            plan_data = gen.generate_weekly_plan(body_dict, None)
+            plan_data["confirmed"] = False
+            save_plan(db, user["id"], plan_data)
+        except Exception:
+            pass
+
+    stats = _calc_stats(h, w, a, gender, activity_level)
+    return JSONResponse({
+        "success": True,
+        "message": "身体信息已保存",
+        **stats,
+    })
+
+
+# ── 获取身体信息 + 体测结果（SPA 用）────────────────────────
+
+@router.get("/api/info")
+async def json_body_info(request: Request):
+    """JSON 接口获取身体信息和体测结果"""
+    user = await get_current_user(request)
+    if not user:
+        return JSONResponse({"error": "未登录"}, status_code=401)
+
+    from server.db_adapter import get_db_adapter, get_body_info as _get_body_info
+    db = get_db_adapter()
+    info = _get_body_info(db, user["id"])
+
+    if not info:
+        return JSONResponse({
+            "has_info": False,
+            "message": "尚未填写身体信息",
+        })
+
+    stats = _calc_stats(
+        info["height"], info["weight"], info["age"],
+        info["gender"], info["activity_level"] or "久坐不动",
+    )
+
+    return JSONResponse({
+        "has_info": True,
+        "height": info["height"],
+        "weight": info["weight"],
+        "age": info["age"],
+        "gender": info["gender"],
+        "occupation": info.get("occupation", ""),
+        "activity_level": info["activity_level"] or "久坐不动",
+        "goal": info["goal"] or "减脂",
+        "intensity_level": info.get("intensity_level") or "标准",
+        "dietary_prefs": info.get("dietary_prefs", ""),
+        **stats,
+    })

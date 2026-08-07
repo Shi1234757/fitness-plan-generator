@@ -108,35 +108,17 @@
                 <div class="calendar-grid">
                     {% for day in diet_calendar_days %}
                     <div class="calendar-day {{ day.color }} {{ 'today' if day.is_today }} {{ 'checked' if day.is_checked }}"
-                         @click="activeDay = '{{ day.date }}'"
-                         :class="{'day-active': activeDay === '{{ day.date }}'}">
+                         @click="toggle('{{ day.date }}')"
+                         :class="{'checked': isDayChecked('{{ day.date }}'), 'busy-cell': busy === '{{ day.date }}'}">
                         <span class="cal-weekday">{{ day.weekday }}</span>
                         <span class="cal-daynum">{{ day.day }}</span>
                         <span class="cal-type">{{ day.type }}</span>
-                        {% if day.is_checked %}<span class="cal-check">✓</span>{% endif %}
+                        <span x-show="isDayChecked('{{ day.date }}')" class="cal-check">✓</span>
                     </div>
                     {% endfor %}
                 </div>
             </div>
             {% endif %}
-
-            <!-- 选中日打卡面板 -->
-            <div class="day-detail-panel" x-show="activeDay" x-cloak>
-                <template x-for="day in days" :key="day.date">
-                    <div x-show="day.date === activeDay" class="day-detail-card">
-                        <div class="day-detail-head">
-                            <span class="day-detail-date" x-text="day.date"></span>
-                            <span class="day-type-badge" :class="day.type" x-text="day.type"></span>
-                        </div>
-                        <button type="button" class="btn btn-success btn-sm"
-                                :disabled="busy"
-                                @click="toggle(day.date)">
-                            <span x-show="!day.is_checked">✅ 完成饮食打卡</span>
-                            <span x-show="day.is_checked">✓ 已打卡（点击取消）</span>
-                        </button>
-                    </div>
-                </template>
-            </div>
         </div>
 
         <!-- AI 建议 -->
@@ -228,15 +210,19 @@
 <script>
 document.addEventListener('alpine:init', () => {
   Alpine.data('dietCheckin', () => ({
-    activeDay: null,
     days: {{ diet_calendar_days | tojson | safe }} || [],
     streak: {{ diet_streak }},
-    busy: false,
+    busy: null,
+    isDayChecked(date) {
+      const d = this.days.find(x => x.date === date);
+      return d ? d.is_checked : false;
+    },
     get checkedCount() {
       return this.days.filter(d => d.is_checked).length;
     },
     toggle(date) {
-      this.busy = true;
+      if (this.busy) return;
+      this.busy = date;
       const day = this.days.find(d => d.date === date);
       const fd = new URLSearchParams();
       fd.append('date', date);
@@ -246,7 +232,7 @@ document.addEventListener('alpine:init', () => {
         headers: {'Content-Type': 'application/x-www-form-urlencoded'},
         body: fd.toString(),
       }).then(r => r.json()).then(d => {
-        this.busy = false;
+        this.busy = null;
         if (d.success && day) {
           day.is_checked = d.checked;
           $store.toast.show(d.checked ? '✅ 饮食打卡成功' : '已取消打卡', 'success');
@@ -254,7 +240,7 @@ document.addEventListener('alpine:init', () => {
           $store.toast.show(d.error || '操作失败', 'error');
         }
       }).catch(() => {
-        this.busy = false;
+        this.busy = null;
         $store.toast.show('网络错误', 'error');
       });
     },

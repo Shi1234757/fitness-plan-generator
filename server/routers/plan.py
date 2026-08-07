@@ -346,6 +346,26 @@ async def checkin_plan(
         verify_csrf(request, csrf_token)
     except Exception:
         return JSONResponse({"error": "安全校验失败"}, status_code=403)
+    return _do_checkin(user, date)
+
+
+@api_router.post("/checkin/json")
+async def checkin_json(request: Request):
+    """训练打卡 JSON 版（SPA 用 — Bearer Token 自动跳过 CSRF）"""
+    user = await get_current_user(request)
+    if not user:
+        return JSONResponse({"error": "未登录"}, status_code=401)
+
+    body = await request.json()
+    date = body.get("date", "")
+    if not date:
+        return JSONResponse({"error": "请提供日期"}, status_code=400)
+
+    return _do_checkin(user, date)
+
+
+def _do_checkin(user: dict, date: str) -> JSONResponse:
+    """打卡核心逻辑：按天切换（已打卡则取消）"""
     from server.db_adapter import get_db_adapter, get_plan, toggle_checkin
     db = get_db_adapter()
     plan = get_plan(db, user["id"])
@@ -360,6 +380,57 @@ async def checkin_plan(
         "checked": checked,
         "message": "已打卡" if checked else "已取消打卡",
     })
+
+
+# ── 计划数据 JSON (SPA 用) ────────────────────────────────
+
+@api_router.get("/data")
+async def get_plan_data(request: Request):
+    """返回计划数据 + 日历天数 + 打卡统计 — 纯 JSON"""
+    user = await get_current_user(request)
+    if not user:
+        return JSONResponse({"error": "未登录"}, status_code=401)
+
+    from server.db_adapter import get_db_adapter, get_body_info, get_plan, get_checkin_streak
+
+    db = get_db_adapter()
+    body_info = get_body_info(db, user["id"])
+    plan = get_plan(db, user["id"])
+
+    result = {
+        "has_plan": False,
+        "has_body_info": body_info is not None,
+        "calendar_days": None,
+        "plan_overview": None,
+        "weekly_schedule": None,
+        "confirmed": False,
+        "daily_reminder": "",
+        "streak": 0,
+        "completion_rate": 0,
+        "plan_id": None,
+    }
+
+    if plan and plan.get("plan_data"):
+        plan_data = plan["plan_data"]
+        if isinstance(plan_data, str):
+            plan_data = json.loads(plan_data)
+        result["has_plan"] = True
+        result["plan_id"] = plan["id"]
+        result["plan_overview"] = plan_data.get("overview", {})
+        result["weekly_schedule"] = plan_data.get("weekly_schedule", [])
+        result["confirmed"] = bool(plan_data.get("confirmed", False))
+        result["daily_reminder"] = plan_data.get("daily_reminder", "")
+
+        ws = result["weekly_schedule"]
+        if ws:
+            calendar_days = _build_calendar_days(ws, result["plan_overview"], db, user["id"], plan["id"])
+            result["calendar_days"] = calendar_days
+            checked_count = sum(1 for d in calendar_days if d["is_checked"])
+            result["completion_rate"] = round(checked_count / 28 * 100)
+            streak_info = get_checkin_streak(db, user["id"])
+            result["streak"] = streak_info.get("streak", 0) if streak_info else 0
+
+    return JSONResponse(result)
 
 
 @api_router.get("/export")
