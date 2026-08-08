@@ -52,6 +52,13 @@ JWT_ACCESS_TOKEN_EXPIRE_MINUTES = int(
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = int(os.getenv("PORT", "8000"))
 
+# CORS — 允许的前端来源，逗号分隔
+CORS_ORIGINS = [
+    o.strip()
+    for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
+    if o.strip()
+]
+
 
 # ── 密码规则 ────────────────────────────────────────────
 

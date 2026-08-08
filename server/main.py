@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 
-from server.config import HOST, PORT
+from server.config import HOST, PORT, CORS_ORIGINS
 from server.csrf import generate_csrf_token
 from server.jinja_setup import jinja_env
 from server.routers import auth, body, plan, checkin, diet, history, exercise
@@ -28,7 +28,7 @@ app = FastAPI(
 # CORS — 允许 React 前端跨域访问
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
