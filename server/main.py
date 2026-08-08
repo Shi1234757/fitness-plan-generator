@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 
-from server.config import HOST, PORT, CORS_ORIGINS
+from server.config import HOST, PORT, CORS_ORIGINS, COOKIE_SECURE
 from server.csrf import generate_csrf_token
 from server.jinja_setup import jinja_env
 from server.routers import auth, body, plan, checkin, diet, history, exercise
@@ -82,7 +82,7 @@ async def login_page(request: Request):
     })
     response.set_cookie(
         key="csrf_token", value=csrf_token,
-        httponly=True, samesite="lax", secure=False, max_age=86400,
+        httponly=True, samesite="lax", secure=COOKIE_SECURE, max_age=86400,
     )
     return response
 
@@ -97,7 +97,7 @@ async def register_page(request: Request):
     })
     response.set_cookie(
         key="csrf_token", value=csrf_token,
-        httponly=True, samesite="lax", secure=False, max_age=86400,
+        httponly=True, samesite="lax", secure=COOKIE_SECURE, max_age=86400,
     )
     return response
 
@@ -162,7 +162,7 @@ async def home_page(request: Request):
     })
     response.set_cookie(
         key="csrf_token", value=csrf_token,
-        httponly=True, samesite="lax", secure=False, max_age=86400,
+        httponly=True, samesite="lax", secure=COOKIE_SECURE, max_age=86400,
     )
     return response
 

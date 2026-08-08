@@ -9,6 +9,7 @@ from fastapi.responses import RedirectResponse, JSONResponse
 from server.config import (
     MIN_USERNAME_LENGTH, MAX_USERNAME_LENGTH,
     MIN_PASSWORD_LENGTH, PASSWORD_REQUIRE_LETTER, PASSWORD_REQUIRE_DIGIT,
+    COOKIE_SECURE,
 )
 from server.db_adapter import get_db_adapter, create_user, authenticate_user
 from server.dependencies import create_access_token, get_current_user, COOKIE_NAME
@@ -89,7 +90,7 @@ async def register(
         value=token,
         httponly=True,
         samesite="lax",
-        secure=False,
+        secure=COOKIE_SECURE,
         max_age=86400,
     )
     return response
@@ -122,7 +123,7 @@ async def login(
         value=token,
         httponly=True,
         samesite="lax",
-        secure=False,
+        secure=COOKIE_SECURE,
         max_age=86400,
     )
     return response

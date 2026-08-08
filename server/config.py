@@ -3,7 +3,6 @@
 从 .env 读取，未配置时使用合理默认值。
 """
 import os
-import secrets
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -40,7 +39,9 @@ SQLITE_PATH = os.getenv("SQLITE_PATH", str(BASE_DIR / "user_data" / "fitness.db"
 
 # ── JWT 配置 ────────────────────────────────────────────
 
-JWT_SECRET = os.getenv("JWT_SECRET") or secrets.token_urlsafe(32)
+JWT_SECRET = os.getenv("JWT_SECRET")
+if not JWT_SECRET:
+    raise RuntimeError("JWT_SECRET 环境变量未设置！请在项目根目录 .env 中配置 JWT_SECRET=<至少32字符随机串>")
 JWT_ALGORITHM = "HS256"
 JWT_ACCESS_TOKEN_EXPIRE_MINUTES = int(
     os.getenv("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", "1440")  # 默认 24 小时
@@ -58,6 +59,9 @@ CORS_ORIGINS = [
     for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
     if o.strip()
 ]
+
+# Cookie Secure 标志 — 生产环境 HTTPS 部署时设为 true
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
 
 
 # ── 密码规则 ────────────────────────────────────────────

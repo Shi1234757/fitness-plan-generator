@@ -8,6 +8,8 @@ import secrets
 from fastapi import Request, HTTPException
 from fastapi.responses import Response
 
+from server.config import COOKIE_SECURE
+
 CSRF_COOKIE = "csrf_token"
 CSRF_FORM_FIELD = "csrf_token"
 CSRF_EXEMPT_PREFIXES = ("/docs", "/redoc", "/openapi.json")
@@ -25,7 +27,7 @@ def set_csrf_cookie(response: Response) -> str:
         value=token,
         httponly=True,
         samesite="lax",
-        secure=False,  # 阶段三改为 True
+        secure=COOKIE_SECURE,
         max_age=86400,
     )
     return token

@@ -7,6 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from server.dependencies import get_current_user
 from server.csrf import verify_csrf, generate_csrf_token
 from server.jinja_setup import jinja_env
+from server.config import COOKIE_SECURE
 
 router = APIRouter(prefix="/body", tags=["body_info"])
 
@@ -118,7 +119,7 @@ async def body_info_page(request: Request):
     response = HTMLResponse(content=html)
     response.set_cookie(
         key="csrf_token", value=csrf_token,
-        httponly=True, samesite="lax", secure=False, max_age=86400,
+        httponly=True, samesite="lax", secure=COOKIE_SECURE, max_age=86400,
     )
     return response
 
