@@ -788,6 +788,9 @@ class PlanView:
                  fg=Colors.TEXT_SECONDARY, bg=Colors.BG_SECONDARY,
                  anchor="w", justify="left").pack(fill="x", pady=(8, 0))
 
+        # 3.5 体重变化曲线图
+        self._render_weight_chart()
+
         # 4. 每日计划详情卡片
         self._build_exercise_video_map(plan)
         schedule = plan["weekly_schedule"]
@@ -817,6 +820,120 @@ class PlanView:
 
         # 为新渲染的内容递归绑定滚轮事件
         self.scrolled.bind_all_mousewheel()
+
+    def _render_weight_chart(self):
+        """渲染体重变化曲线图（Canvas 手绘折线图，黑金主题）"""
+        user_id = self.auth.get_current_user_id()
+        if not user_id:
+            return
+
+        # 取最近 30 条体重记录（按日期倒序返回）
+        logs = self.auth.db.get_weight_history(user_id, limit=30)
+        if not logs:
+            # 空数据提示卡片
+            card = tk.Frame(self.plan_area, bg=Colors.BG_SECONDARY)
+            card.pack(fill="x", pady=(0, 15))
+            inner = tk.Frame(card, bg=Colors.BG_SECONDARY)
+            inner.pack(fill="x", padx=PADDING_LARGE, pady=PADDING_MEDIUM)
+
+            tk.Label(inner, text="体 重 变 化 曲 线", font=Fonts.TITLE_CARD,
+                     fg=Colors.GOLD_PRIMARY, bg=Colors.BG_SECONDARY, anchor="w").pack(fill="x")
+            tk.Label(inner, text="暂无体重记录。保存「身体信息」后会自动记录当天体重，"
+                                 "曲线将在这里展示你的体重变化趋势。",
+                     font=Fonts.SMALL, fg=Colors.TEXT_SECONDARY, bg=Colors.BG_SECONDARY,
+                     anchor="w", justify="left", wraplength=560).pack(fill="x", pady=(10, 0))
+            return
+
+        # 转为按日期升序绘制
+        logs = list(reversed(logs))
+
+        card = tk.Frame(self.plan_area, bg=Colors.BG_SECONDARY)
+        card.pack(fill="x", pady=(0, 15))
+        inner = tk.Frame(card, bg=Colors.BG_SECONDARY)
+        inner.pack(fill="x", padx=PADDING_LARGE, pady=PADDING_MEDIUM)
+
+        # 标题 + 最新体重
+        title_row = tk.Frame(inner, bg=Colors.BG_SECONDARY)
+        title_row.pack(fill="x")
+        tk.Label(title_row, text="体 重 变 化 曲 线", font=Fonts.TITLE_CARD,
+                 fg=Colors.GOLD_PRIMARY, bg=Colors.BG_SECONDARY, anchor="w").pack(side="left")
+        latest = logs[-1]
+        tk.Label(title_row, text=f"最新 {latest['weight']} kg",
+                 font=Fonts.BODY_BOLD, fg=Colors.TEXT_PRIMARY,
+                 bg=Colors.BG_SECONDARY).pack(side="right")
+
+        # Canvas 手绘折线图
+        canvas_w = 640
+        canvas_h = 220
+        canvas = tk.Canvas(inner, width=canvas_w, height=canvas_h,
+                           bg=Colors.BG_SECONDARY, highlightthickness=0)
+        canvas.pack(fill="x", pady=(10, 0))
+
+        margin_l, margin_r, margin_t, margin_b = 52, 16, 24, 34
+        plot_w = canvas_w - margin_l - margin_r
+        plot_h = canvas_h - margin_t - margin_b
+
+        weights = [float(l["weight"]) for l in logs]
+        min_w, max_w = min(weights), max(weights)
+        span = max_w - min_w
+        if span < 0.5:
+            span = 0.5
+        lo = min_w - span * 0.15
+        hi = max_w + span * 0.15
+
+        # 横向网格线 + Y 轴刻度
+        grid_rows = 4
+        for i in range(grid_rows + 1):
+            ratio = i / grid_rows
+            y = margin_t + plot_h * ratio
+            val = hi - (hi - lo) * ratio
+            canvas.create_line(margin_l, y, canvas_w - margin_r, y,
+                               fill=Colors.BG_TERTIARY, dash=(2, 3))
+            canvas.create_text(margin_l - 8, y, text=f"{val:.1f}",
+                               font=("Microsoft YaHei", 8),
+                               fill=Colors.TEXT_SECONDARY, anchor="e")
+
+        # 折线 + 数据点
+        n = len(logs)
+        points = []
+        for i, log in enumerate(logs):
+            x = margin_l + plot_w * (i / (n - 1) if n > 1 else 0.5)
+            y = margin_t + plot_h * (1 - (float(log["weight"]) - lo) / (hi - lo))
+            points.append((x, y, log))
+
+        for i in range(1, n):
+            canvas.create_line(points[i - 1][0], points[i - 1][1],
+                               points[i][0], points[i][1],
+                               fill=Colors.GOLD_PRIMARY, width=2, smooth=True)
+
+        for i, (x, y, log) in enumerate(points):
+            canvas.create_oval(x - 4, y - 4, x + 4, y + 4,
+                               fill=Colors.GOLD_PRIMARY, outline=Colors.BG_MAIN)
+
+        # X 轴日期标签（最多显示 6 个，均分采样）
+        step = max(1, n // 6)
+        for i in range(0, n, step):
+            x, y, log = points[i]
+            try:
+                date_str = str(log["recorded_at"])[:10]
+                date_obj = datetime.strptime(date_str, "%Y-%m-%d").date()
+                label = f"{date_obj.month}/{date_obj.day}"
+            except (ValueError, TypeError):
+                label = f"{i + 1}"
+            canvas.create_text(x, canvas_h - 14, text=label,
+                               font=("Microsoft YaHei", 8),
+                               fill=Colors.TEXT_SECONDARY)
+
+        # 起始/结束标记
+        if n > 1:
+            canvas.create_text(margin_l, margin_t - 6,
+                               text=f"{logs[0]['weight']}kg",
+                               font=("Microsoft YaHei", 8),
+                               fill=Colors.TEXT_SECONDARY, anchor="w")
+            canvas.create_text(canvas_w - margin_r, margin_t - 6,
+                               text=f"{logs[-1]['weight']}kg",
+                               font=("Microsoft YaHei", 8, "bold"),
+                               fill=Colors.GOLD_PRIMARY, anchor="e")
 
     def _render_streak_bar(self):
         """渲染连续打卡状态条"""

@@ -8,7 +8,7 @@ from tkinter import ttk, messagebox
 import os
 import sys
 import math
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import Colors, Fonts, PADDING_LARGE, PADDING_MEDIUM, PADDING_SMALL
@@ -615,6 +615,9 @@ class DietView:
         tk.Label(legend, text="● 蛋白质  ● 碳水  ● 脂肪", font=Fonts.SMALL,
                  fg=Colors.TEXT_SECONDARY, bg=Colors.BG_SECONDARY).pack()
 
+        # --- 每日热量摄入曲线图 ---
+        self._render_calorie_chart(user_id, float(overview["target_calories"]))
+
         # --- 本周饮食统计条 ---
         self._render_weekly_stats_bar(user_id)
 
@@ -663,6 +666,105 @@ class DietView:
                          anchor="w", justify="left").pack(fill="x")
 
         self.scrolled.bind_all_mousewheel()
+
+    def _render_calorie_chart(self, user_id: int, target_calories: float):
+        """渲染每日热量摄入曲线图（本周 7 天，Canvas 手绘，含目标热量参考线）"""
+        card = tk.Frame(self.diet_area, bg=Colors.BG_SECONDARY)
+        card.pack(fill="x", pady=(0, 10))
+
+        inner = tk.Frame(card, bg=Colors.BG_SECONDARY)
+        inner.pack(fill="x", padx=PADDING_LARGE, pady=15)
+
+        # 标题
+        title_row = tk.Frame(inner, bg=Colors.BG_SECONDARY)
+        title_row.pack(fill="x")
+        tk.Label(title_row, text="每日热量摄入曲线", font=Fonts.TITLE_CARD,
+                 fg=Colors.GOLD_PRIMARY, bg=Colors.BG_SECONDARY, anchor="w").pack(side="left")
+        tk.Label(title_row, text=f"目标 {target_calories:.0f} kcal/天", font=Fonts.SMALL,
+                 fg=Colors.TEXT_SECONDARY, bg=Colors.BG_SECONDARY).pack(side="right")
+
+        # 本周 7 天数据
+        monday = self.current_week_monday or (date.today() - timedelta(days=date.today().weekday()))
+        days = [monday + timedelta(days=i) for i in range(7)]
+        day_strs = [d.isoformat() for d in days]
+        logs = self.auth.db.get_calorie_logs_in_range(user_id, day_strs[0], day_strs[-1])
+        log_map = {log["date_str"]: log["calories"] for log in logs}
+        values = [log_map.get(s, 0.0) for s in day_strs]
+
+        # Canvas 手绘折线图
+        canvas_w = 640
+        canvas_h = 230
+        canvas = tk.Canvas(inner, width=canvas_w, height=canvas_h,
+                           bg=Colors.BG_SECONDARY, highlightthickness=0)
+        canvas.pack(fill="x", pady=(10, 0))
+
+        margin_l, margin_r, margin_t, margin_b = 52, 16, 26, 34
+        plot_w = canvas_w - margin_l - margin_r
+        plot_h = canvas_h - margin_t - margin_b
+
+        # Y 轴范围（目标热量上方留白，最低 0）
+        max_val = max(values + [target_calories]) * 1.15
+        if max_val <= 0:
+            max_val = target_calories or 1000
+        hi = max_val
+        lo = 0.0
+
+        # 目标热量参考线
+        if target_calories > 0:
+            y_target = margin_t + plot_h * (1 - (target_calories - lo) / (hi - lo))
+            canvas.create_line(margin_l, y_target, canvas_w - margin_r, y_target,
+                               fill="#E74C3C", dash=(4, 4))
+            canvas.create_text(canvas_w - margin_r - 4, y_target - 8,
+                               text=f"目标 {target_calories:.0f}",
+                               font=("Microsoft YaHei", 8),
+                               fill="#E74C3C", anchor="e")
+
+        # 横向网格线 + Y 轴刻度
+        grid_rows = 4
+        for i in range(grid_rows + 1):
+            ratio = i / grid_rows
+            y = margin_t + plot_h * ratio
+            val = hi - (hi - lo) * ratio
+            canvas.create_line(margin_l, y, canvas_w - margin_r, y,
+                               fill=Colors.BG_TERTIARY, dash=(2, 3))
+            canvas.create_text(margin_l - 8, y, text=f"{val:.0f}",
+                               font=("Microsoft YaHei", 8),
+                               fill=Colors.TEXT_SECONDARY, anchor="e")
+
+        # 折线 + 数据点 + 底部日期标签
+        weekday_names = ["一", "二", "三", "四", "五", "六", "日"]
+        points = []
+        for i, (day_obj, val) in enumerate(zip(days, values)):
+            x = margin_l + plot_w * (i / 6)
+            y = margin_t + plot_h * (1 - (val - lo) / (hi - lo))
+            points.append((x, y, val, day_obj))
+
+        for i in range(1, 7):
+            canvas.create_line(points[i - 1][0], points[i - 1][1],
+                               points[i][0], points[i][1],
+                               fill=Colors.GOLD_PRIMARY, width=2, smooth=True)
+
+        for i, (x, y, val, day_obj) in enumerate(points):
+            if val > 0:
+                canvas.create_oval(x - 4, y - 4, x + 4, y + 4,
+                                   fill=Colors.GOLD_PRIMARY, outline=Colors.BG_MAIN)
+                canvas.create_text(x, y - 12, text=f"{val:.0f}",
+                                   font=("Microsoft YaHei", 8),
+                                   fill=Colors.TEXT_PRIMARY)
+            else:
+                canvas.create_oval(x - 3, y - 3, x + 3, y + 3,
+                                   fill=Colors.TEXT_DISABLED, outline=Colors.BG_MAIN)
+            canvas.create_text(x, canvas_h - 14,
+                               text=f"周{weekday_names[day_obj.weekday()]}\n{day_obj.month}/{day_obj.day}",
+                               font=("Microsoft YaHei", 8),
+                               fill=Colors.TEXT_SECONDARY)
+
+        # 空数据提示
+        if not any(values):
+            canvas.create_text(margin_l + plot_w / 2, margin_t + plot_h / 2,
+                               text="暂无打卡记录\n打卡任意一餐后，曲线将展示每日热量摄入",
+                               font=("Microsoft YaHei", 10),
+                               fill=Colors.TEXT_DISABLED)
 
     def _get_week_monday_str(self) -> str:
         """获取本周一的 ISO 日期字符串"""
@@ -944,6 +1046,13 @@ class DietView:
             )
             checkin_ok = success
             if success:
+                # 按计划热量累计当日摄入：打卡计入，取消扣减
+                meal_calories = self._get_meal_planned_calories(date_str, meal_key)
+                delta = meal_calories if is_checked_in else -meal_calories
+                if delta:
+                    self.auth.db.add_daily_calorie(
+                        user_id, date_str, delta, source="diet"
+                    )
                 # 检查当日是否三餐全完成
                 day_checks = self.auth.db.get_diet_checkins(user_id, date_str)
                 main_meals = {"breakfast", "lunch", "dinner"}
@@ -961,6 +1070,25 @@ class DietView:
         # 渲染完成后，延迟检查本周是否全部完成
         if checkin_ok:
             self.frame.after(300, self._check_week_completion)
+
+    def _get_meal_planned_calories(self, date_str: str, meal_key: str) -> float:
+        """获取指定日期某餐的计划热量（kcal），用于打卡时累计当日摄入"""
+        try:
+            if not self.current_week_monday:
+                return 0.0
+            day_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+            day_index = (day_date - self.current_week_monday).days
+            weekly = (self.current_diet or {}).get("weekly_diets", [])
+            if 0 <= day_index < len(weekly):
+                meals = weekly[day_index].get("meals", {})
+                meal_data = meals.get(meal_key, {})
+                return float(meal_data.get("calories", 0) or 0)
+            # 向后兼容：无 weekly_diets 时用 daily_meals
+            daily = (self.current_diet or {}).get("daily_meals", {})
+            meal_data = daily.get(meal_key, {})
+            return float(meal_data.get("calories", 0) or 0)
+        except Exception:
+            return 0.0
 
     def _show_diet_motivation(self, date_str: str, user_id: int):
         """饮食满分激励弹窗"""

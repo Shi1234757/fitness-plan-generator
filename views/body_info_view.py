@@ -783,6 +783,15 @@ class BodyInfoView:
             messagebox.showerror("保存失败", msg)
             return
 
+        # 自动记录当天体重历史（供体重曲线图与历史记录页使用）
+        from datetime import date
+        self.db.add_weight_log(
+            user_id=self.user["id"],
+            weight=weight,
+            recorded_at=date.today().isoformat(),
+            note="身体信息更新",
+        )
+
         # 保存饮食偏好
         prefs = self._collect_dietary_prefs()
         self.db.save_dietary_prefs(self.user["id"], prefs)

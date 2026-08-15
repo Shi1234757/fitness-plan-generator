@@ -211,6 +211,19 @@ class Database:
                 UNIQUE(user_id, date_str, meal_key)
             )
         """)
+        # 每日热量摄入记录表（按天累计打卡热量，user+date 唯一）
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS calorie_log (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id     INTEGER NOT NULL,
+                date_str    TEXT    NOT NULL,
+                calories    REAL    NOT NULL DEFAULT 0,
+                source      TEXT    DEFAULT 'diet',
+                created_at  TEXT    NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id),
+                UNIQUE(user_id, date_str)
+            )
+        """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS settings (
                 key   TEXT PRIMARY KEY,
@@ -1389,6 +1402,107 @@ class Database:
             "completion_pct": completion_pct,
             "daily_summary": daily_summary,
         }
+
+    # ============================================================
+    # 每日热量摄入记录
+    # ============================================================
+
+    def add_daily_calorie(self, user_id: int, date_str: str,
+                          calories: float, source: str = "diet") -> Tuple[bool, str]:
+        """按天累计/扣减摄入热量（UPSERT：同一天重复累加）。
+        calories 为正表示打卡计入，为负表示取消打卡扣减。
+        返回 (success, message)"""
+        try:
+            cursor = self.conn.cursor()
+            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            cursor.execute(
+                """INSERT INTO calorie_log (user_id, date_str, calories, source, created_at)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(user_id, date_str) DO UPDATE SET
+                       calories = calorie_log.calories + excluded.calories,
+                       source = excluded.source,
+                       created_at = excluded.created_at""",
+                (user_id, date_str, calories, source, now)
+            )
+            self.conn.commit()
+            return True, "热量记录已更新"
+        except Exception as e:
+            return False, f"更新热量记录失败: {e}"
+
+    def set_daily_calorie(self, user_id: int, date_str: str,
+                          calories: float, source: str = "diet") -> Tuple[bool, str]:
+        """直接覆写某天摄入热量（绝对值），用于数据修正"""
+        try:
+            cursor = self.conn.cursor()
+            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            cursor.execute(
+                """INSERT INTO calorie_log (user_id, date_str, calories, source, created_at)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(user_id, date_str) DO UPDATE SET
+                       calories = excluded.calories,
+                       source = excluded.source,
+                       created_at = excluded.created_at""",
+                (user_id, date_str, calories, source, now)
+            )
+            self.conn.commit()
+            return True, "热量记录已更新"
+        except Exception as e:
+            return False, f"更新热量记录失败: {e}"
+
+    def get_daily_calorie(self, user_id: int, date_str: str) -> float:
+        """获取某天累计摄入热量（无记录返回 0.0）"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT calories FROM calorie_log
+               WHERE user_id = ? AND date_str = ?""",
+            (user_id, date_str)
+        )
+        row = cursor.fetchone()
+        return float(row["calories"]) if row else 0.0
+
+    def get_calorie_logs_in_range(self, user_id: int,
+                                  start_date: str, end_date: str) -> list:
+        """获取日期范围内的每日热量记录，按日期升序。
+        返回 [{date_str, calories, source, created_at}]"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT date_str, calories, source, created_at
+               FROM calorie_log
+               WHERE user_id = ? AND date_str >= ? AND date_str <= ?
+               ORDER BY date_str ASC""",
+            (user_id, start_date, end_date)
+        )
+        return [
+            {
+                "date_str": r["date_str"],
+                "calories": float(r["calories"]),
+                "source": r["source"],
+                "created_at": r["created_at"],
+            }
+            for r in cursor.fetchall()
+        ]
+
+    def get_calorie_history(self, user_id: int,
+                            limit: int = 100, offset: int = 0) -> list:
+        """获取每日热量历史记录，按日期倒序。用于历史记录页"""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """SELECT date_str, calories, source, created_at
+               FROM calorie_log
+               WHERE user_id = ?
+               ORDER BY date_str DESC
+               LIMIT ? OFFSET ?""",
+            (user_id, limit, offset)
+        )
+        return [
+            {
+                "date_str": r["date_str"],
+                "calories": float(r["calories"]),
+                "source": r["source"],
+                "created_at": r["created_at"],
+            }
+            for r in cursor.fetchall()
+        ]
 
     # ============================================================
     # 关闭连接

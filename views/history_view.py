@@ -106,6 +106,9 @@ class HistoryView:
         )
         self.count_label.pack(side="right", padx=10)
 
+        # 中段：体重 & 饮食变化历史（新增）
+        self._build_body_history_section()
+
         # 下半部分：计划预览
         self.preview_area = tk.Frame(self.frame, bg=Colors.BG_MAIN)
         self.preview_area.pack(fill="both", expand=True, padx=15, pady=10)
@@ -114,6 +117,74 @@ class HistoryView:
         self._bind_mousewheel_recursive(self.preview_area)
 
         self._show_empty_preview()
+
+    def _build_body_history_section(self):
+        """构建体重 & 饮食变化历史区块"""
+        container = tk.Frame(self.frame, bg=Colors.BG_MAIN, height=190)
+        container.pack(fill="x", padx=15, pady=(0, 0))
+        container.pack_propagate(False)
+
+        tk.Label(container, text="体重 & 饮食变化历史", font=Fonts.TITLE_CARD,
+                 fg=Colors.GOLD_PRIMARY, bg=Colors.BG_MAIN,
+                 anchor="w").pack(fill="x", padx=10, pady=(5, 5))
+
+        columns = tk.Frame(container, bg=Colors.BG_MAIN)
+        columns.pack(fill="both", expand=True, padx=5, pady=(0, 5))
+
+        # 左列：体重历史
+        weight_col = tk.Frame(columns, bg=Colors.BG_TERTIARY)
+        weight_col.pack(side="left", fill="both", expand=True, padx=(0, 4))
+        tk.Label(weight_col, text="  体重记录", font=Fonts.BODY_BOLD,
+                 fg=Colors.TEXT_PRIMARY, bg=Colors.BG_TERTIARY,
+                 anchor="w").pack(fill="x", pady=(4, 2))
+        self.weight_list = tk.Listbox(
+            weight_col, font=Fonts.SMALL, bg=Colors.BG_TERTIARY,
+            fg=Colors.TEXT_PRIMARY, relief="flat", bd=0,
+            highlightthickness=0, activestyle="none", height=5,
+        )
+        self.weight_list.pack(side="left", fill="both", expand=True, padx=(4, 0), pady=(0, 4))
+        w_scroll = tk.Scrollbar(weight_col, orient="vertical", command=self.weight_list.yview)
+        w_scroll.pack(side="right", fill="y", pady=(0, 4))
+        self.weight_list.configure(yscrollcommand=w_scroll.set)
+
+        # 右列：每日热量历史
+        cal_col = tk.Frame(columns, bg=Colors.BG_TERTIARY)
+        cal_col.pack(side="left", fill="both", expand=True, padx=(4, 0))
+        tk.Label(cal_col, text="  每日热量摄入", font=Fonts.BODY_BOLD,
+                 fg=Colors.TEXT_PRIMARY, bg=Colors.BG_TERTIARY,
+                 anchor="w").pack(fill="x", pady=(4, 2))
+        self.calorie_list = tk.Listbox(
+            cal_col, font=Fonts.SMALL, bg=Colors.BG_TERTIARY,
+            fg=Colors.TEXT_PRIMARY, relief="flat", bd=0,
+            highlightthickness=0, activestyle="none", height=5,
+        )
+        self.calorie_list.pack(side="left", fill="both", expand=True, padx=(4, 0), pady=(0, 4))
+        c_scroll = tk.Scrollbar(cal_col, orient="vertical", command=self.calorie_list.yview)
+        c_scroll.pack(side="right", fill="y", pady=(0, 4))
+        self.calorie_list.configure(yscrollcommand=c_scroll.set)
+
+        self._bind_mousewheel_recursive(container)
+
+    def _load_body_history(self):
+        """加载体重与每日热量历史记录"""
+        user_id = self.auth.get_current_user_id()
+        if not user_id:
+            return
+
+        # 体重历史（倒序，最新在前）
+        weight_logs = self.auth.db.get_weight_history(user_id, limit=30)
+        self.weight_list.delete(0, "end")
+        for log in weight_logs:
+            recorded = str(log.get("recorded_at", ""))[:10]
+            self.weight_list.insert("end", f"  {recorded}  {log.get('weight', 0)} kg")
+
+        # 每日热量历史（倒序）
+        calorie_logs = self.auth.db.get_calorie_history(user_id, limit=30)
+        self.calorie_list.delete(0, "end")
+        for log in calorie_logs:
+            self.calorie_list.insert(
+                "end", f"  {log.get('date_str', '')}  {log.get('calories', 0):.0f} kcal"
+            )
 
     # ============================================================
     # 数据加载
@@ -268,6 +339,7 @@ class HistoryView:
     def show(self):
         self.frame.pack(fill="both", expand=True)
         self._load_plans()
+        self._load_body_history()
 
     def hide(self):
         self.frame.pack_forget()
