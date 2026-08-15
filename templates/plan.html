@@ -147,6 +147,52 @@
         </div>
         {% endif %}
 
+        <!-- 体重变化曲线 -->
+        <div class="overview-card" style="margin-bottom: 20px;">
+            <h3 style="display:flex;justify-content:space-between;align-items:center;">
+                <span>⚖️ 体重变化曲线</span>
+                {% if weight_chart.latest_weight %}
+                <span style="font-size:14px;color:var(--primary);">最新 {{ weight_chart.latest_weight }} kg</span>
+                {% endif %}
+            </h3>
+            {% if weight_chart.has_data %}
+            <svg viewBox="0 0 {{ weight_chart.width }} {{ weight_chart.height }}"
+                 style="width:100%;height:auto;display:block;margin-top:4px;">
+                <!-- 横向网格线 + Y 轴刻度 -->
+                {% for g in weight_chart.grid %}
+                <line x1="{{ weight_chart.ml }}" y1="{{ g.y }}"
+                      x2="{{ weight_chart.width - weight_chart.mr }}" y2="{{ g.y }}"
+                      stroke="var(--border)" stroke-width="1" stroke-dasharray="2,3"/>
+                <text x="{{ weight_chart.ml - 8 }}" y="{{ g.y }}" text-anchor="end"
+                      dominant-baseline="middle" font-size="10" fill="var(--text-secondary)">
+                    {{ '%.1f'|format(g.val) }}
+                </text>
+                {% endfor %}
+                <!-- 折线 -->
+                <polyline
+                    points="{% for p in weight_chart.points %}{{ p.x }},{{ p.y }}{% if not loop.last %} {% endif %}{% endfor %}"
+                    fill="none" stroke="var(--primary)" stroke-width="2"
+                    stroke-linejoin="round" stroke-linecap="round"/>
+                <!-- 数据点 -->
+                {% for p in weight_chart.points %}
+                <circle cx="{{ p.x }}" cy="{{ p.y }}" r="3.5"
+                        fill="var(--primary)" stroke="var(--bg-card)" stroke-width="1.5"/>
+                {% endfor %}
+                <!-- X 轴日期标签（均分采样） -->
+                {% for p in weight_chart.points %}
+                {% if p.show_label %}
+                <text x="{{ p.x }}" y="{{ weight_chart.height - 12 }}" text-anchor="middle"
+                      font-size="10" fill="var(--text-secondary)">{{ p.label }}</text>
+                {% endif %}
+                {% endfor %}
+            </svg>
+            {% else %}
+            <p style="color:var(--text-secondary);font-size:13px;margin:0;">
+                暂无体重记录。保存「身体信息」后会自动记录当天体重，曲线将在这里展示你的体重变化趋势。
+            </p>
+            {% endif %}
+        </div>
+
         <!-- 日历视图 -->
         {% if calendar_days %}
         <div class="calendar-section">

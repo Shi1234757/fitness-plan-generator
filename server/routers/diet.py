@@ -6,7 +6,7 @@
 """
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
@@ -30,6 +30,61 @@ MEAL_LABELS = {
     "dinner": "🌙 晚餐",
     "snacks": "🍎 加餐",
 }
+
+# ── 每日热量摄入曲线（SVG 手绘折线图）───────────────────
+CAL_CHART_W, CAL_CHART_H = 660, 240
+CAL_ML, CAL_MR, CAL_MT, CAL_MB = 52, 16, 26, 40
+
+
+def _build_calorie_chart(week_days: list, target_calories: float) -> dict:
+    """根据本周 7 天热量数据构建 SVG 折线图（含目标热量参考线）"""
+    plot_w = CAL_CHART_W - CAL_ML - CAL_MR
+    plot_h = CAL_CHART_H - CAL_MT - CAL_MB
+
+    values = [float(d["calories"]) for d in week_days]
+    max_val = max(values + [target_calories]) * 1.15
+    if max_val <= 0:
+        max_val = target_calories or 1000
+    hi = max_val
+    lo = 0.0
+
+    grid = []
+    for i in range(5):
+        ratio = i / 4
+        y = CAL_MT + plot_h * ratio
+        val = hi - (hi - lo) * ratio
+        grid.append({"y": round(y, 1), "val": round(val)})
+
+    points = []
+    for i, d in enumerate(week_days):
+        x = CAL_ML + plot_w * (i / 6)
+        y = CAL_MT + plot_h * (1 - (float(d["calories"]) - lo) / (hi - lo))
+        points.append({
+            "x": round(x, 1),
+            "y": round(y, 1),
+            "calories": int(float(d["calories"])),
+            "label": d["label"],
+            "weekday": d["weekday"],
+            "has_data": float(d["calories"]) > 0,
+            "is_last": i == len(week_days) - 1,
+        })
+
+    target_y = 0.0
+    if target_calories > 0:
+        target_y = CAL_MT + plot_h * (1 - (target_calories - lo) / (hi - lo))
+
+    return {
+        "width": CAL_CHART_W,
+        "height": CAL_CHART_H,
+        "ml": CAL_ML, "mr": CAL_MR, "mt": CAL_MT, "mb": CAL_MB,
+        "plot_w": plot_w,
+        "plot_h": plot_h,
+        "grid": grid,
+        "points": points,
+        "target": round(target_calories),
+        "target_y": round(target_y, 1),
+        "has_any": any(p["has_data"] for p in points),
+    }
 
 # ── 频率限制 ────────────────────────────────────────────
 _rate_limits = {}
@@ -277,6 +332,27 @@ async def diet_page(request: Request):
     ))
     # 饮食打卡日历（28 天，与训练页窗口一致）
     diet_calendar_days = _build_diet_calendar_days(db, user["id"], diet_row.get("id")) if diet_row else None
+
+    # 本周 7 天每日热量摄入（供曲线图渲染）
+    from server.db_adapter import get_calorie_logs_in_range
+    today = datetime.now().date()
+    week_monday = today - timedelta(days=today.weekday())
+    week_days = [week_monday + timedelta(days=i) for i in range(7)]
+    cal_logs = get_calorie_logs_in_range(
+        db, user["id"], week_days[0].isoformat(), week_days[-1].isoformat()
+    )
+    cal_map = {log["date_str"]: log["calories"] for log in cal_logs}
+    calorie_week_days = [
+        {
+            "date": d.isoformat(),
+            "label": f"{d.month}/{d.day}",
+            "weekday": _weekday_short(d.weekday()),
+            "calories": round(cal_map.get(d.isoformat(), 0.0)),
+        }
+        for d in week_days
+    ]
+    calorie_chart = _build_calorie_chart(calorie_week_days, float(target))
+
     template = jinja_env.get_template("diet.html")
     html = template.render({
         "request": request,
@@ -295,6 +371,8 @@ async def diet_page(request: Request):
         "diet_streak": diet_streak,
         "diet_checked_today": diet_checked_today,
         "diet_calendar_days": diet_calendar_days,
+        "calorie_week_days": calorie_week_days,
+        "calorie_chart": calorie_chart,
     })
     response = HTMLResponse(content=html)
     response.headers["Cache-Control"] = "no-store"
@@ -400,14 +478,24 @@ async def checkin_diet(
     except Exception:
         return JSONResponse({"error": "安全校验失败"}, status_code=403)
     from server.db_adapter import get_db_adapter, get_diet, toggle_diet_checkin
+    from server.db_adapter import add_daily_calorie, get_day_total_calories
     db = get_db_adapter()
     diet_row = get_diet(db, user["id"])
     diet_plan_id = diet_row["id"] if diet_row and diet_row.get("id") else None
+    diet_data = diet_row["diet_data"] if diet_row and diet_row.get("diet_data") else None
     try:
         d = datetime.strptime(date, "%Y-%m-%d").date()
     except ValueError:
         return JSONResponse({"error": "日期格式错误"}, status_code=400)
     checked, _ = toggle_diet_checkin(db, user["id"], d.isoformat(), diet_plan_id)
+    # 按计划热量累计当日摄入：打卡计入，取消扣减
+    day_total = get_day_total_calories(diet_data, d.isoformat()) if diet_data else 0.0
+    if day_total:
+        add_daily_calorie(
+            db, user["id"], d.isoformat(),
+            day_total if checked else -day_total,
+            source="diet",
+        )
     return JSONResponse({
         "success": True,
         "checked": checked,

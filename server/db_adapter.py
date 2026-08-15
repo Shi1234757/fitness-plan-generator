@@ -277,6 +277,17 @@ def save_body_info(
              activity_level, deficit_level, goal, intensity_level, dietary_prefs, now),
         )
 
+    # 自动记录当天体重历史（供体重曲线图与历史记录页使用）
+    try:
+        add_weight_log(
+            db, user_id, weight,
+            recorded_at=datetime.now().date().isoformat(),
+            note="身体信息更新",
+        )
+    except Exception:
+        # 体重记录失败不影响身体信息保存
+        pass
+
 
 # ── 训练计划操作 ────────────────────────────────────────
 
@@ -600,3 +611,183 @@ def get_checkin_streak(db: DBAdapter, user_id: int):
         title = "新手上路"
 
     return {"streak": streak, "total": total, "title": title}
+
+
+# ── 体重记录 ────────────────────────────────────────
+
+def add_weight_log(db: DBAdapter, user_id: int, weight: float,
+                   recorded_at: str, note: str = "") -> int:
+    """添加体重记录，返回 log_id"""
+    return db.execute_insert(
+        "INSERT INTO weight_log (user_id, weight, recorded_at, note) "
+        "VALUES (%s, %s, %s, %s) RETURNING id" if db.is_pg else
+        "INSERT INTO weight_log (user_id, weight, recorded_at, note) "
+        "VALUES (%s, %s, %s, %s)",
+        (user_id, weight, recorded_at, note),
+    )
+
+
+def get_weight_history(db: DBAdapter, user_id: int,
+                       limit: int = 30, offset: int = 0) -> list:
+    """获取用户体重历史记录，按日期倒序（最新在前）"""
+    rows = db.fetchall(
+        "SELECT id, weight, recorded_at, note "
+        "FROM weight_log "
+        "WHERE user_id = %s "
+        "ORDER BY recorded_at DESC, id DESC "
+        "LIMIT %s OFFSET %s",
+        (user_id, limit, offset),
+    )
+    return [
+        {
+            "id": r["id"],
+            "weight": float(r["weight"]),
+            "recorded_at": r["recorded_at"].strftime("%Y-%m-%d")
+                           if hasattr(r["recorded_at"], "strftime")
+                           else str(r["recorded_at"])[:10],
+            "note": r.get("note") or "",
+        }
+        for r in rows
+    ]
+
+
+def get_weight_logs_in_range(db: DBAdapter, user_id: int,
+                             start_date: str, end_date: str) -> list:
+    """获取日期范围内的体重记录，按日期升序"""
+    rows = db.fetchall(
+        "SELECT id, weight, recorded_at, note "
+        "FROM weight_log "
+        "WHERE user_id = %s AND recorded_at >= %s AND recorded_at <= %s "
+        "ORDER BY recorded_at ASC",
+        (user_id, start_date, end_date),
+    )
+    return [
+        {
+            "id": r["id"],
+            "weight": float(r["weight"]),
+            "recorded_at": r["recorded_at"].strftime("%Y-%m-%d")
+                           if hasattr(r["recorded_at"], "strftime")
+                           else str(r["recorded_at"])[:10],
+            "note": r.get("note") or "",
+        }
+        for r in rows
+    ]
+
+
+# ── 每日热量摄入记录 ──────────────────────────────────
+
+def add_daily_calorie(db: DBAdapter, user_id: int, date_str: str,
+                      calories: float, source: str = "diet"):
+    """按天累计/扣减摄入热量（UPSERT，user+date 唯一）。
+    calories 为正表示打卡计入，为负表示取消打卡扣减。"""
+    from datetime import datetime
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    if db.is_pg:
+        sql = (
+            "INSERT INTO calorie_log (user_id, date_str, calories, source, created_at) "
+            "VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT (user_id, date_str) DO UPDATE SET "
+            "  calories = calorie_log.calories + EXCLUDED.calories, "
+            "  source = EXCLUDED.source, "
+            "  created_at = EXCLUDED.created_at"
+        )
+    else:
+        sql = (
+            "INSERT INTO calorie_log (user_id, date_str, calories, source, created_at) "
+            "VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT(user_id, date_str) DO UPDATE SET "
+            "  calories = calorie_log.calories + excluded.calories, "
+            "  source = excluded.source, "
+            "  created_at = excluded.created_at"
+        )
+    db.execute(sql, (user_id, date_str, calories, source, now))
+
+
+def get_daily_calorie(db: DBAdapter, user_id: int, date_str: str) -> float:
+    """获取某天累计摄入热量（无记录返回 0.0）"""
+    row = db.fetchone(
+        "SELECT calories FROM calorie_log "
+        "WHERE user_id = %s AND date_str = %s",
+        (user_id, date_str),
+    )
+    return float(row["calories"]) if row else 0.0
+
+
+def get_calorie_logs_in_range(db: DBAdapter, user_id: int,
+                              start_date: str, end_date: str) -> list:
+    """获取日期范围内的每日热量记录，按日期升序"""
+    rows = db.fetchall(
+        "SELECT date_str, calories, source, created_at "
+        "FROM calorie_log "
+        "WHERE user_id = %s AND date_str >= %s AND date_str <= %s "
+        "ORDER BY date_str ASC",
+        (user_id, start_date, end_date),
+    )
+    return [
+        {
+            "date_str": r["date_str"],
+            "calories": float(r["calories"]),
+            "source": r.get("source") or "diet",
+            "created_at": r["created_at"],
+        }
+        for r in rows
+    ]
+
+
+def get_calorie_history(db: DBAdapter, user_id: int,
+                        limit: int = 100, offset: int = 0) -> list:
+    """获取每日热量历史记录，按日期倒序（最新在前）"""
+    rows = db.fetchall(
+        "SELECT date_str, calories, source, created_at "
+        "FROM calorie_log "
+        "WHERE user_id = %s "
+        "ORDER BY date_str DESC "
+        "LIMIT %s OFFSET %s",
+        (user_id, limit, offset),
+    )
+    return [
+        {
+            "date_str": r["date_str"],
+            "calories": float(r["calories"]),
+            "source": r.get("source") or "diet",
+            "created_at": r["created_at"],
+        }
+        for r in rows
+    ]
+
+
+def get_day_total_calories(diet_data: dict, date_str: str) -> float:
+    """获取指定日期饮食计划的总热量（kcal）。
+    优先取 weekly_diets 中对应星期的 day_total，否则汇总当日各餐 calories。"""
+    try:
+        from datetime import datetime, timedelta
+        week_monday = None
+        weekly_diets = (diet_data or {}).get("weekly_diets", [])
+        if weekly_diets:
+            # weekly_diets 中每项含 date_str 或按周一推算
+            first = weekly_diets[0]
+            if isinstance(first, dict) and first.get("date_str"):
+                week_monday = datetime.strptime(first["date_str"], "%Y-%m-%d").date()
+            else:
+                week_monday = datetime.now().date() - timedelta(
+                    days=datetime.now().date().weekday()
+                )
+            day_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+            day_index = (day_date - week_monday).days
+            if 0 <= day_index < len(weekly_diets):
+                day = weekly_diets[day_index]
+                if isinstance(day, dict):
+                    day_total = day.get("day_total")
+                    if day_total:
+                        return float(day_total)
+                    # 回退：汇总各餐 calories
+                    total = 0.0
+                    for meal in (day.get("meals") or {}).values():
+                        if isinstance(meal, dict):
+                            total += float(meal.get("calories", 0) or 0)
+                    if total > 0:
+                        return total
+        # 最后回退：diet_data["target_calories"] / 基础字段
+        return float((diet_data or {}).get("target_calories", 0) or 0)
+    except Exception:
+        return 0.0

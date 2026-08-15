@@ -117,6 +117,18 @@ class PostgresDatabase:
         """)
 
         cursor.execute("""
+            CREATE TABLE IF NOT EXISTS calorie_log (
+                id          SERIAL PRIMARY KEY,
+                user_id     INTEGER NOT NULL REFERENCES users(id),
+                date_str    VARCHAR(10) NOT NULL,
+                calories    DOUBLE PRECISION NOT NULL DEFAULT 0,
+                source      VARCHAR(20) DEFAULT 'diet',
+                created_at  TIMESTAMP NOT NULL DEFAULT NOW(),
+                UNIQUE(user_id, date_str)
+            )
+        """)
+
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS exercises (
                 id              SERIAL PRIMARY KEY,
                 name            VARCHAR(100) NOT NULL,

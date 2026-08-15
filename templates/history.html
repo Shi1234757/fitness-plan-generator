@@ -1,12 +1,11 @@
 {% extends "base.html" %}
 {% block title %}历史记录 - 健身计划生成器{% endblock %}
 
-{% block body %}
-<div class="app-shell">
-    <div class="top-nav">
-        <a class="nav-back" href="/home">← 返回</a>
-        <span class="nav-title">历史记录</span>
-        <span class="nav-spacer"></span>
+{% block content %}
+<div class="history-page">
+    <div class="page-header">
+        <h1>📜 历史记录</h1>
+        <p class="page-subtitle">你的健身变化足迹</p>
     </div>
 
     <div class="page-content">
@@ -61,6 +60,45 @@
                     <span class="cal-date">{{ d.day }}{% if d.is_today %}<em>今天</em>{% endif %}</span>
                 </div>
                 {% endfor %}
+            </div>
+        </div>
+
+        <!-- 体重 & 饮食变化历史 -->
+        <div class="calendar-card" style="margin-top:12px">
+            <div class="card-title">体重 & 饮食变化历史</div>
+            <div style="display:flex;gap:16px;margin-top:10px;flex-wrap:wrap;">
+                <!-- 左栏：体重历史 -->
+                <div style="flex:1;min-width:220px;">
+                    <div style="font-size:13px;font-weight:600;color:var(--primary);margin-bottom:6px;">⚖️ 体重记录</div>
+                    {% if weight_history %}
+                    <ul style="list-style:none;margin:0;padding:0;max-height:220px;overflow-y:auto;">
+                        {% for w in weight_history %}
+                        <li style="display:flex;justify-content:space-between;padding:6px 8px;border-bottom:1px solid var(--border);font-size:13px;color:var(--text-primary);">
+                            <span>{{ w.recorded_at }}</span>
+                            <span style="font-weight:600;">{{ w.weight }} kg</span>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    {% else %}
+                    <p style="color:var(--text-secondary);font-size:13px;margin:0;">暂无体重记录。保存「身体信息」后会自动记录当天体重。</p>
+                    {% endif %}
+                </div>
+                <!-- 右栏：每日热量历史 -->
+                <div style="flex:1;min-width:220px;">
+                    <div style="font-size:13px;font-weight:600;color:var(--primary);margin-bottom:6px;">🔥 每日热量摄入</div>
+                    {% if calorie_history %}
+                    <ul style="list-style:none;margin:0;padding:0;max-height:220px;overflow-y:auto;">
+                        {% for c in calorie_history %}
+                        <li style="display:flex;justify-content:space-between;padding:6px 8px;border-bottom:1px solid var(--border);font-size:13px;color:var(--text-primary);">
+                            <span>{{ c.date_str }}</span>
+                            <span style="font-weight:600;">{{ '%.0f'|format(c.calories) }} kcal</span>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    {% else %}
+                    <p style="color:var(--text-secondary);font-size:13px;margin:0;">暂无热量记录。饮食打卡后会自动累计当日摄入热量。</p>
+                    {% endif %}
+                </div>
             </div>
         </div>
     </div>

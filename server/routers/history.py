@@ -32,10 +32,15 @@ async def history_page(request: Request):
     from server.db_adapter import (
         get_db_adapter, get_plan, get_checkin_streak, get_checkin_dates,
     )
+    from server.db_adapter import get_weight_history, get_calorie_history
 
     db = get_db_adapter()
     plan = get_plan(db, user["id"])
     streak_info = get_checkin_streak(db, user["id"])
+
+    # 体重 & 每日热量变化历史
+    weight_history = get_weight_history(db, user["id"], limit=30)
+    calorie_history = get_calorie_history(db, user["id"], limit=30)
 
     # 训练计划目标
     plan_goal = None
@@ -73,6 +78,8 @@ async def history_page(request: Request):
         "total": streak_info.get("total", 0),
         "title": streak_info.get("title", "新手上路"),
         "cal_days": cal_days,
+        "weight_history": weight_history,
+        "calorie_history": calorie_history,
     })
     response = HTMLResponse(content=html)
     response.set_cookie(

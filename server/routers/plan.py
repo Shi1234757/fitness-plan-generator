@@ -33,6 +33,71 @@ def check_rate_limit(user_id: int) -> tuple[bool, str]:
     return True, ""
 
 
+# ── 体重变化曲线（SVG 手绘折线图）────────────────────────
+
+CHART_W, CHART_H = 660, 230
+CHART_ML, CHART_MR, CHART_MT, CHART_MB = 52, 16, 24, 34
+
+
+def _build_weight_chart(weight_logs: list) -> dict:
+    """根据体重历史（升序）构建 SVG 折线图数据"""
+    result = {
+        "has_data": bool(weight_logs),
+        "width": CHART_W,
+        "height": CHART_H,
+        "ml": CHART_ML, "mr": CHART_MR, "mt": CHART_MT, "mb": CHART_MB,
+        "plot_w": CHART_W - CHART_ML - CHART_MR,
+        "plot_h": CHART_H - CHART_MT - CHART_MB,
+        "points": [],
+        "grid": [],
+        "latest_weight": None,
+        "first_weight": None,
+    }
+    if not weight_logs:
+        return result
+
+    n = len(weight_logs)
+    weights = [float(log["weight"]) for log in weight_logs]
+    min_w, max_w = min(weights), max(weights)
+    span = max(max_w - min_w, 0.5)
+    lo = min_w - span * 0.15
+    hi = max_w + span * 0.15
+
+    plot_w = result["plot_w"]
+    plot_h = result["plot_h"]
+
+    # 网格线 + Y 轴刻度（4 行）
+    for i in range(5):
+        ratio = i / 4
+        y = CHART_MT + plot_h * ratio
+        val = hi - (hi - lo) * ratio
+        result["grid"].append({"y": round(y, 1), "val": round(val, 1)})
+
+    # 数据点
+    for i, log in enumerate(weight_logs):
+        x = CHART_ML + plot_w * (i / (n - 1) if n > 1 else 0.5)
+        y = CHART_MT + plot_h * (1 - (float(log["weight"]) - lo) / (hi - lo))
+        date_str = str(log["recorded_at"])[:10]
+        try:
+            d = datetime.strptime(date_str, "%Y-%m-%d").date()
+            label = f"{d.month}/{d.day}"
+        except ValueError:
+            label = f"{i + 1}"
+        result["points"].append({
+            "x": round(x, 1),
+            "y": round(y, 1),
+            "weight": float(log["weight"]),
+            "label": label,
+            "is_first": i == 0,
+            "is_last": i == n - 1,
+            "show_label": i % max(1, n // 6) == 0,
+        })
+
+    result["latest_weight"] = float(weight_logs[-1]["weight"])
+    result["first_weight"] = float(weight_logs[0]["weight"])
+    return result
+
+
 # ── 页面 ─────────────────────────────────────────────────
 
 @router.get("", response_class=HTMLResponse)
@@ -43,10 +108,14 @@ async def plan_page(request: Request):
         return RedirectResponse(url="/auth/login")
 
     from server.db_adapter import get_db_adapter, get_body_info, get_plan, get_setting, get_checkin_streak
+    from server.db_adapter import get_weight_history
 
     db = get_db_adapter()
     body_info = get_body_info(db, user["id"])
     plan = get_plan(db, user["id"])
+    # 体重变化历史（供曲线图渲染，升序排列）
+    weight_logs = list(reversed(get_weight_history(db, user["id"], limit=30)))
+    weight_chart = _build_weight_chart(weight_logs)
 
     csrf_token = generate_csrf_token()
     error = request.query_params.get("error", "")
@@ -97,6 +166,8 @@ async def plan_page(request: Request):
         "llm_enabled": llm_enabled,
         "streak": streak,
         "completion_rate": completion_rate,
+        "weight_logs": weight_logs,
+        "weight_chart": weight_chart,
     })
     response = HTMLResponse(content=html)
     response.headers["Cache-Control"] = "no-store"
