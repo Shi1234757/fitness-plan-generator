@@ -128,7 +128,15 @@
                     $store.gen.on();
                     const fd = new FormData($el);
                     fetch('/api/diet/regenerate',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body: new URLSearchParams(fd).toString()})
-                    .then(r=>r.json()).then(d=>{regenerating=false;$store.gen.off();if(d.success)location.reload();else alert(d.error||'失败');})
+                    .then(r=>r.json()).then(d=>{
+                        regenerating=false;$store.gen.off();
+                        if(d.success){
+                            const fbVal = (document.getElementById('dietFeedback')?.value||'').trim();
+                            sessionStorage.setItem('dietToast', fbVal ? '🤖 AI 已按你的反馈重新生成食谱 ✅' : '✅ 食谱已重新生成');
+                            location.reload();
+                        }
+                        else alert(d.error||'失败');
+                    })
                     .catch(()=>{regenerating=false;$store.gen.off();alert('错误');});
                     $event.preventDefault();
                   ">
@@ -138,9 +146,32 @@
                     <span x-show="!regenerating">🔄 重新生成</span>
                     <span x-show="regenerating">生成中...</span>
                 </button>
+                <button type="submit" class="btn btn-ai btn-sm"
+                        :disabled="regenerating">
+                    <span x-show="!regenerating">🤖 AI 智能调整</span>
+                    <span x-show="regenerating">AI 思考中...</span>
+                </button>
                 <input type="text" id="dietFeedback" name="feedback" placeholder="想让 AI 怎么调整？（可选）"
                        class="feedback-input">
             </form>
+        </div>
+
+        <!-- AI 调整引导条（纯新增） -->
+        <div class="ai-guide-bar">
+            <div class="ai-guide-head">
+                <span class="ai-status-badge"><span class="ai-status-dot"></span>AI 智能调整已启用</span>
+                <span class="ai-guide-text">想让 AI 帮你调整食谱？点下面的建议，或直接输入你的想法：</span>
+            </div>
+            <div class="ai-chips">
+                <button type="button" class="ai-chip"
+                        onclick="document.getElementById('dietFeedback').value='午餐加点牛肉，补充蛋白质';document.getElementById('dietFeedback').focus();">加牛肉</button>
+                <button type="button" class="ai-chip"
+                        onclick="document.getElementById('dietFeedback').value='把部分红肉换成鸡胸肉';document.getElementById('dietFeedback').focus();">换成鸡胸</button>
+                <button type="button" class="ai-chip"
+                        onclick="document.getElementById('dietFeedback').value='今天吃素食，全天不要肉类';document.getElementById('dietFeedback').focus();">今天吃素食</button>
+                <button type="button" class="ai-chip"
+                        onclick="document.getElementById('dietFeedback').value='少油少盐，清淡一些';document.getElementById('dietFeedback').focus();">少油少盐</button>
+            </div>
         </div>
 
         <!-- 饮食打卡日历（28 天） -->
@@ -299,6 +330,15 @@ document.addEventListener('alpine:init', () => {
       });
     },
   }));
+});
+
+// 页面加载时显示上一步 AI 调整的结果提示
+document.addEventListener('DOMContentLoaded', () => {
+  const msg = sessionStorage.getItem('dietToast');
+  if (msg) {
+    sessionStorage.removeItem('dietToast');
+    setTimeout(() => $store.toast.show(msg, 'success'), 300);
+  }
 });
 </script>
 {% endblock %}

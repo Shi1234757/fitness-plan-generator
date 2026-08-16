@@ -280,6 +280,32 @@ class DietView:
             command=self._regenerate_diet_with_feedback,
         ).pack(side="left", padx=(10, 0))
 
+        # 快捷建议行（纯新增）：点击自动填入反馈输入框
+        chip_row = tk.Frame(inner, bg="#FFF8E1")
+        chip_row.pack(fill="x", pady=(0, 8))
+
+        tk.Label(chip_row, text="💡 快捷建议：", font=Fonts.SMALL,
+                 fg=Colors.TEXT_SECONDARY, bg="#FFF8E1").pack(side="left")
+        suggestions = {
+            "加牛肉": "午餐加点牛肉，补充蛋白质",
+            "换成鸡胸": "把部分红肉换成鸡胸肉",
+            "今天吃素食": "今天吃素食，全天不要肉类",
+            "少油少盐": "少油少盐，清淡一些",
+        }
+        for label, value in suggestions.items():
+            tk.Button(
+                chip_row, text=label,
+                font=Fonts.SMALL,
+                fg="#92400E",
+                bg="#FFFBEB",
+                activebackground="#FDE68A",
+                relief="solid", bd=1,
+                highlightbackground="#FCD34D",
+                cursor="hand2",
+                padx=10, pady=2,
+                command=lambda v=value: self._fill_diet_feedback(v),
+            ).pack(side="left", padx=(4, 0))
+
         # 确认按钮
         btn_row = tk.Frame(inner, bg="#FFF8E1")
         btn_row.pack(fill="x")
@@ -295,6 +321,14 @@ class DietView:
         ).pack(side="left")
 
         self._review_bar_frame = bar
+
+    def _fill_diet_feedback(self, text):
+        """快捷建议：将建议文案填入反馈输入框（纯新增）"""
+        self._clear_diet_fb_placeholder()
+        self.diet_feedback_entry.delete(0, "end")
+        self.diet_feedback_entry.insert(0, text)
+        self.diet_feedback_entry.config(fg=Colors.TEXT_PRIMARY)
+        self.diet_feedback_entry.focus_set()
 
     def _clear_diet_fb_placeholder(self, event=None):
         placeholder = "例：周三晚餐换成沙县鸡腿饭 / 午餐加点牛肉 / 今天吃素食"

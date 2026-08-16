@@ -435,6 +435,51 @@ body {
 .ai-text { font-size: 14px; line-height: 1.6; margin-bottom: 8px; }
 .ai-highlight { font-size: 13px; color: var(--primary); font-weight: 600; }
 
+/* AI 调整引导条（新增） */
+.ai-guide-bar {
+    background: linear-gradient(135deg, #FFF7E6, #EFF6FF);
+    border: 1px solid #FDE68A;
+    border-radius: var(--radius);
+    padding: 12px 16px;
+    margin: 8px 0 16px;
+    width: 100%;
+    box-sizing: border-box;
+}
+.ai-guide-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ai-status-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: #2ecc71; color: #fff;
+    font-size: 12px; font-weight: 600;
+    padding: 4px 12px; border-radius: 50px;
+    white-space: nowrap;
+}
+.ai-status-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,0.35);
+}
+.ai-guide-text { font-size: 13px; color: var(--text-secondary); }
+.ai-chips { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.ai-chip {
+    border: 1px solid #FCD34D;
+    background: #FFFBEB;
+    color: #92400E;
+    font-size: 12px;
+    padding: 5px 14px;
+    border-radius: 50px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    font-family: inherit;
+}
+.ai-chip:hover { background: #FDE68A; border-color: #F59E0B; }
+.btn-ai {
+    background: linear-gradient(135deg, #F59E0B, #F97316);
+    color: #fff;
+    border: none;
+    font-weight: 600;
+}
+.btn-ai:hover { filter: brightness(1.06); color: #fff; }
+.btn-ai:disabled { filter: brightness(0.9); }
+
 .nutrition-overview { background: var(--bg-card); border-radius: var(--radius); padding: 16px; margin-bottom: 16px; box-shadow: var(--shadow); }
 .nutrition-overview h4 { font-size: 14px; margin-bottom: 12px; }
 .macro-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }

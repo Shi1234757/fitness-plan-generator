@@ -508,6 +508,32 @@ class PlanView:
             command=self._regenerate_with_feedback,
         ).pack(side="left", padx=(10, 0))
 
+        # 快捷建议行（纯新增）：点击自动填入反馈输入框
+        chip_row = tk.Frame(inner, bg="#FFF8E1")
+        chip_row.pack(fill="x", pady=(0, 8))
+
+        tk.Label(chip_row, text="💡 快捷建议：", font=Fonts.SMALL,
+                 fg=Colors.TEXT_SECONDARY, bg="#FFF8E1").pack(side="left")
+        suggestions = {
+            "降低强度": "太累了，降低训练强度，减少组数",
+            "加入游泳": "我想加入游泳，每周增加 1-2 次有氧",
+            "少练腿": "减少腿部训练，少练腿",
+            "增肌优先": "增肌优先，增加力量训练和组数",
+        }
+        for label, value in suggestions.items():
+            tk.Button(
+                chip_row, text=label,
+                font=Fonts.SMALL,
+                fg="#92400E",
+                bg="#FFFBEB",
+                activebackground="#FDE68A",
+                relief="solid", bd=1,
+                highlightbackground="#FCD34D",
+                cursor="hand2",
+                padx=10, pady=2,
+                command=lambda v=value: self._fill_feedback(v),
+            ).pack(side="left", padx=(4, 0))
+
         # 确认按钮
         btn_row = tk.Frame(inner, bg="#FFF8E1")
         btn_row.pack(fill="x")
@@ -525,6 +551,14 @@ class PlanView:
         ).pack(side="left")
 
         self._review_bar_frame = bar
+
+    def _fill_feedback(self, text):
+        """快捷建议：将建议文案填入反馈输入框（纯新增）"""
+        self._clear_feedback_placeholder()
+        self.feedback_entry.delete(0, "end")
+        self.feedback_entry.insert(0, text)
+        self.feedback_entry.config(fg=Colors.TEXT_PRIMARY)
+        self.feedback_entry.focus_set()
 
     def _clear_feedback_placeholder(self, event=None):
         """点击输入框时清除 placeholder"""

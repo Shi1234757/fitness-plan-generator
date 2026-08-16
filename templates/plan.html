@@ -90,7 +90,10 @@
                     }).then(r=>r.json()).then(d=>{
                         regenerating=false;
                         $store.gen.off();
-                        if(d.success)location.reload();
+                        if(d.success){
+                            sessionStorage.setItem('planToast', fb.trim() ? '🤖 AI 已按你的反馈重新生成计划 ✅' : '✅ 计划已重新生成');
+                            location.reload();
+                        }
                         else alert(d.error||'失败');
                     }).catch(()=>{regenerating=false;$store.gen.off();alert('错误');});
                     $event.preventDefault();
@@ -101,6 +104,11 @@
                         :disabled="regenerating">
                     <span x-show="!regenerating">🔄 重新生成</span>
                     <span x-show="regenerating">生成中...</span>
+                </button>
+                <button type="submit" class="btn btn-ai btn-sm"
+                        :disabled="regenerating">
+                    <span x-show="!regenerating">🤖 AI 智能调整</span>
+                    <span x-show="regenerating">AI 思考中...</span>
                 </button>
             </form>
 
@@ -118,6 +126,23 @@
             {% else %}
             <a href="/api/plan/export" class="btn btn-outline btn-sm">📥 导出 PDF</a>
             {% endif %}
+            <!-- AI 调整引导条（纯新增） -->
+            <div class="ai-guide-bar">
+                <div class="ai-guide-head">
+                    <span class="ai-status-badge"><span class="ai-status-dot"></span>AI 智能调整已启用</span>
+                    <span class="ai-guide-text">想让 AI 帮你调整计划？点下面的建议，或直接输入你的想法：</span>
+                </div>
+                <div class="ai-chips">
+                    <button type="button" class="ai-chip"
+                            onclick="document.getElementById('feedbackText').value='太累了，降低训练强度，减少组数';document.getElementById('feedbackText').focus();">降低强度</button>
+                    <button type="button" class="ai-chip"
+                            onclick="document.getElementById('feedbackText').value='我想加入游泳，每周增加 1-2 次有氧';document.getElementById('feedbackText').focus();">加入游泳</button>
+                    <button type="button" class="ai-chip"
+                            onclick="document.getElementById('feedbackText').value='减少腿部训练，少练腿';document.getElementById('feedbackText').focus();">少练腿</button>
+                    <button type="button" class="ai-chip"
+                            onclick="document.getElementById('feedbackText').value='增肌优先，增加力量训练和组数';document.getElementById('feedbackText').focus();">增肌优先</button>
+                </div>
+            </div>
             <div class="feedback-wrap">
                 <input type="text" id="feedbackText" class="feedback-input"
                        placeholder="想让 AI 怎么调整？（可选，留空则按原计划重排）">
@@ -300,6 +325,15 @@ document.addEventListener('alpine:init', () => {
       });
     },
   }));
+});
+
+// 页面加载时显示上一步 AI 调整的结果提示
+document.addEventListener('DOMContentLoaded', () => {
+  const msg = sessionStorage.getItem('planToast');
+  if (msg) {
+    sessionStorage.removeItem('planToast');
+    setTimeout(() => $store.toast.show(msg, 'success'), 300);
+  }
 });
 </script>
 {% endblock %}
